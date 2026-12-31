@@ -1,0 +1,247 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Student {
+  id                    String            @id @default(cuid())
+  name                  String
+  className             String
+  board                 String
+  createdAt             DateTime          @default(now())
+  email                 String?           @unique
+  passwordHash          String?
+  subjectsJson          String?
+  strongestSubjectsJson String?
+  weakestSubjectsJson   String?
+  dailyStudyHours       Float?
+  academicTarget        String?
+  ambition              String?
+  regainMessages        RegainMessage[]
+  priorities            Priority[]
+  exams                 Exam[]
+  goals                 Goal[]
+  studySessions         StudySession[]
+  subjectProgress       SubjectProgress[]
+  cappyState            CappyState?
+  sessions              Session[]
+  chatMessages          ChatMessage[]
+  learningSessions      LearningSession[]
+  questionAttempts      QuestionAttempt[]
+  generatedPapers       GeneratedPaper[]
+  studyRoomsOwned       StudyRoom[]             @relation("StudyRoomOwner")
+  studyRoomParticipations StudyRoomParticipant[] @relation("StudyRoomMember")
+  leaderboardProfile    LeaderboardProfile?
+}
+
+model LeaderboardProfile {
+  id             String   @id @default(cuid())
+  studentId      String   @unique
+  student        Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  alias          String
+  optIn          Boolean  @default(false)
+  showStreak     Boolean  @default(true)
+  showFocusHours Boolean  @default(true)
+  showGoals      Boolean  @default(true)
+  showPractice   Boolean  @default(true)
+  updatedAt      DateTime @updatedAt
+  createdAt      DateTime @default(now())
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  token     String   @unique
+  studentId String
+  student   Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+}
+
+model ChatMessage {
+  id        String   @id @default(cuid())
+  studentId String
+  student   Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  role      String
+  content   String
+  metaJson  String?
+  createdAt DateTime @default(now())
+}
+
+model LearningSession {
+  id          String   @id @default(cuid())
+  studentId   String
+  student     Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  subject     String
+  chapter     String?
+  topic       String?
+  mode        String
+  currentStep Int      @default(0)
+  mastery     Int      @default(35)
+  status      String   @default("active")
+  stateJson   String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([studentId, status, updatedAt])
+}
+
+model Question {
+  id            String            @id @default(cuid())
+  classLevel    Int
+  subject       String
+  chapter       String
+  type          String
+  difficulty    String
+  sourceType    String
+  sourceRef     String
+  questionText  String
+  optionsJson   String?
+  answerText    String
+  markingScheme String?
+  createdAt     DateTime          @default(now())
+  attempts      QuestionAttempt[]
+
+  @@index([classLevel, subject, chapter])
+  @@index([type, difficulty, sourceType])
+}
+
+model QuestionAttempt {
+  id             String   @id @default(cuid())
+  studentId      String
+  student        Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  questionId     String
+  question       Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  selectedAnswer String?
+  isCorrect      Boolean
+  createdAt      DateTime @default(now())
+
+  @@index([studentId, createdAt])
+  @@index([questionId])
+}
+
+model GeneratedPaper {
+  id              String   @id @default(cuid())
+  studentId       String
+  student         Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  classLevel      Int
+  subject         String
+  difficulty      String
+  chaptersJson    String
+  totalMarks      Int
+  durationMinutes Int
+  sectionsJson    String
+  createdAt       DateTime @default(now())
+
+  @@index([studentId, createdAt])
+}
+
+model StudyRoom {
+  id          String                 @id @default(cuid())
+  name        String
+  code        String                 @unique
+  isPrivate   Boolean                @default(false)
+  ownerId     String
+  owner       Student                @relation("StudyRoomOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  subject     String?
+  maxMembers  Int                    @default(20)
+  createdAt   DateTime               @default(now())
+  participants StudyRoomParticipant[]
+
+  @@index([ownerId, createdAt])
+}
+
+model StudyRoomParticipant {
+  id               String    @id @default(cuid())
+  roomId           String
+  room             StudyRoom @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  studentId        String
+  student          Student   @relation("StudyRoomMember", fields: [studentId], references: [id], onDelete: Cascade)
+  displayName      String
+  subject          String?
+  objective        String?
+  status           String    @default("studying")
+  remainingSeconds Int       @default(0)
+  durationMinutes  Int       @default(25)
+  lastPingAt       DateTime  @default(now())
+  joinedAt         DateTime  @default(now())
+
+  @@unique([roomId, studentId])
+  @@index([roomId, lastPingAt])
+  @@index([studentId, lastPingAt])
+}
+
+model RegainMessage {
+  id        String   @id @default(cuid())
+  studentId String
+  content   String
+  createdAt DateTime @default(now())
+  student   Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+}
+
+model Priority {
+  id               String  @id @default(cuid())
+  studentId        String
+  subject          String
+  chapter          String
+  estimatedMinutes Int
+  completed        Boolean @default(false)
+  order            Int
+  student          Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+}
+
+model Exam {
+  id        String   @id @default(cuid())
+  studentId String
+  subject   String
+  label     String
+  examDate  DateTime
+  student   Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+}
+
+model Goal {
+  id        String  @id @default(cuid())
+  studentId String
+  title     String
+  target    Int
+  current   Int     @default(0)
+  unit      String
+  period    String
+  student   Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+}
+
+model StudySession {
+  id                String   @id @default(cuid())
+  studentId         String
+  subject           String
+  durationMinutes   Int
+  objective         String
+  objectiveAchieved Boolean
+  startedAt         DateTime
+  student           Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+}
+
+model SubjectProgress {
+  id                String  @id @default(cuid())
+  studentId         String
+  subject           String
+  chaptersCompleted Int
+  chaptersTotal     Int
+  accuracy          Int
+  trend             String
+  student           Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+}
+
+model CappyState {
+  studentId   String  @id
+  level       Int
+  xp          Int
+  streak      Int
+  expression  String
+  environment String
+  message     String
+  student     Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+}
