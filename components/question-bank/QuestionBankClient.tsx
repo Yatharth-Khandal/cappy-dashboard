@@ -41,6 +41,7 @@ interface AttemptSummary {
 }
 
 interface QuestionBankClientProps {
+  lockedClassLevel: number;
   initialQuestions: QuestionRecord[];
   initialFilters: QuestionFilters;
   initialSummary: AttemptSummary;
@@ -186,12 +187,12 @@ function QuestionCard({
   );
 }
 
-export function QuestionBankClient({ initialQuestions, initialFilters, initialSummary }: QuestionBankClientProps) {
+export function QuestionBankClient({ lockedClassLevel, initialQuestions, initialFilters, initialSummary }: QuestionBankClientProps) {
   const notify = useToast();
   const [questions, setQuestions] = useState(initialQuestions);
   const [filters, setFilters] = useState(initialFilters);
   const [summary, setSummary] = useState(initialSummary);
-  const [values, setValues] = useState({ subject: '', type: '', difficulty: '', sourceType: '', classLevel: '', search: '' });
+  const [values, setValues] = useState({ subject: '', type: '', difficulty: '', sourceType: '', search: '' });
   const [responses, setResponses] = useState<Record<string, SavedResponse>>({});
   const [savingIds, setSavingIds] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(false);
@@ -251,7 +252,7 @@ export function QuestionBankClient({ initialQuestions, initialFilters, initialSu
   }
 
   function clearFilters(): void {
-    setValues({ subject: '', type: '', difficulty: '', sourceType: '', classLevel: '', search: '' });
+    setValues({ subject: '', type: '', difficulty: '', sourceType: '', search: '' });
   }
 
   return (
@@ -265,7 +266,10 @@ export function QuestionBankClient({ initialQuestions, initialFilters, initialSu
               <p className="inline-flex items-center gap-2 rounded-full border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-bold uppercase tracking-[0.18em] text-white/90"><Sparkles className="h-3.5 w-3.5" aria-hidden="true" /> Practice studio</p>
               <h1 className="mt-4 font-serif text-4xl font-medium tracking-tight sm:text-5xl">Question Bank</h1>
               <p className="mt-3 max-w-2xl text-sm leading-relaxed text-white/80 sm:text-base">Choose a subject, try a question, and use the marking notes to plan your next revision.</p>
-              <Link href="/question-bank/generate-paper" className="mt-5 inline-flex min-h-11 items-center gap-2 rounded-full border border-white/30 bg-white px-5 text-sm font-bold text-indigo-800 shadow-lg shadow-indigo-950/15 transition hover:-translate-y-0.5 hover:bg-cyan-50"><FileText className="h-4 w-4" aria-hidden="true" />Generate Sample Paper</Link>
+              <div className="mt-5 flex flex-wrap items-center gap-3">
+                <Link href="/question-bank/generate-paper" className="inline-flex min-h-11 items-center gap-2 rounded-full border border-white/30 bg-white px-5 text-sm font-bold text-indigo-800 shadow-lg shadow-indigo-950/15 transition hover:-translate-y-0.5 hover:bg-cyan-50"><FileText className="h-4 w-4" aria-hidden="true" />Generate Sample Paper</Link>
+                <Link href="/ai-teacher" className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-white/30 bg-white/10 px-4 text-xs font-semibold text-white/95 backdrop-blur transition hover:bg-white/20">Or ask REGAIN in natural language →</Link>
+              </div>
             </div>
             <CappyMascot expression="focus" size={136} className="self-center drop-shadow-xl sm:self-auto" />
           </div>
@@ -285,11 +289,11 @@ export function QuestionBankClient({ initialQuestions, initialFilters, initialSu
               <FilterSelect label="Type" value={values.type} options={filters.types} onChange={(type) => setValues((current) => ({ ...current, type }))} />
               <FilterSelect label="Difficulty" value={values.difficulty} options={filters.difficulties} onChange={(difficulty) => setValues((current) => ({ ...current, difficulty }))} />
               <FilterSelect label="Source" value={values.sourceType} options={filters.sourceTypes} onChange={(sourceType) => setValues((current) => ({ ...current, sourceType }))} />
-              <label className="grid gap-1 text-[11px] font-bold uppercase tracking-[0.12em] text-indigo-900/65">Class
-                <select value={values.classLevel} onChange={(event) => setValues((current) => ({ ...current, classLevel: event.target.value }))} className="min-h-10 rounded-xl border border-indigo-100 bg-white/90 px-3 text-sm font-semibold normal-case tracking-normal text-indigo-950 shadow-sm outline-none transition focus:border-indigo-400 focus:ring-2 focus:ring-indigo-200">
-                  <option value="">All classes</option>{[9, 10, 11, 12].map((level) => <option key={level} value={level}>Class {level}</option>)}
+              <div className="grid gap-1 text-[11px] font-bold uppercase tracking-[0.12em] text-indigo-900/65">Class (Locked)
+                <select value={String(lockedClassLevel)} disabled aria-label={`Class locked to Class ${lockedClassLevel}`} className="min-h-10 cursor-not-allowed rounded-xl border border-indigo-200 bg-indigo-50/70 px-3 text-sm font-semibold normal-case tracking-normal text-indigo-950 opacity-90">
+                  <option value={String(lockedClassLevel)}>Class {lockedClassLevel}</option>
                 </select>
-              </label>
+              </div>
             </div>
             <div className="flex flex-col gap-3 sm:flex-row xl:pb-0.5">
               <label className="relative min-w-52 flex-1 sm:min-w-64">
@@ -310,8 +314,12 @@ export function QuestionBankClient({ initialQuestions, initialFilters, initialSu
 
       <section aria-label="Practice questions">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2 px-1">
-          <p className="text-sm font-semibold text-indigo-950">{loading ? 'Finding questions…' : `${questions.length} question${questions.length === 1 ? '' : 's'}`}</p>
-          {loadError ? <p role="alert" className="text-sm font-medium text-rose-700">{loadError}</p> : null}
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-sm font-semibold text-indigo-950">{loading ? 'Finding questions…' : `${questions.length} question${questions.length === 1 ? '' : 's'}`}</p>
+            <span className="rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-800">Showing Class {lockedClassLevel} questions only</span>
+            <Link href="/profile" className="text-xs font-medium text-indigo-700 underline underline-offset-2 hover:text-violet-700">Update class</Link>
+          </div>
+          {loadError ? <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-sm font-medium text-rose-800">{loadError}</p> : null}
         </div>
         {questions.length > 0 ? (
           <div className="grid gap-4 lg:grid-cols-2">

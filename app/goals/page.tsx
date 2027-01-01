@@ -16,7 +16,7 @@ export default async function GoalsPage() {
   return (
     <PageTransition>
       <main className="min-h-screen bg-transparent">
-        <Navbar studentName={payload.student.name} xp={payload.cappy?.xp} streak={payload.cappy?.streak} />
+        <Navbar studentName={payload.student.name} studentClass={payload.student.className} board={payload.student.board} xp={payload.cappy?.xp} streak={payload.cappy?.streak} />
         <div className="mx-auto grid max-w-6xl gap-8 px-4 py-8 sm:px-6 sm:py-10 lg:gap-10 lg:px-8 lg:py-14">
           <Reveal>
             <header className="border-b border-hairline pb-7">

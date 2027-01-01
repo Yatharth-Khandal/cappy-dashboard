@@ -1,8 +1,12 @@
 import { z } from 'zod';
-import { getCurrentStudentId } from '@/lib/auth';
+import { getCurrentStudentId, parseStudentClassLevel } from '@/lib/auth';
 import { getDb } from '@/lib/db';
 import { generateTeachingTurn, getRegainConversation, getStudentAcademicSnapshot, parseRegainLearningState } from '@/lib/regain';
-import { REGAIN_ACTIONS, REGAIN_MODES, type RegainMode } from '@/lib/regain-types';
+import { REGAIN_ACTIONS, REGAIN_MODES, type RegainMode, type RegainSource } from '@/lib/regain-types';
+import { checkPromptGradeMismatch, parseAcademicIntent } from '@/lib/academic-engine/intentParser';
+import { generateAndPersistArtifact, hydrateArtifactsByIds, toCompactArtifactMeta } from '@/lib/academic-engine/generator';
+import { loadQuestionCatalog } from '@/lib/academic-engine/sourceSelector';
+import type { AcademicArtifactPayload } from '@/lib/academic-engine/types';
 
 export const dynamic = 'force-dynamic';
 
@@ -14,12 +18,81 @@ const chatSchema = z.object({
   action: z.enum(REGAIN_ACTIONS).optional(),
 });
 
+function buildSnapshotSummary(snapshot: Awaited<ReturnType<typeof getStudentAcademicSnapshot>>) {
+  return {
+    studentName: snapshot.studentName,
+    className: snapshot.className,
+    academicTarget: snapshot.academicTarget,
+    ambition: snapshot.ambition,
+    dailyStudyHours: snapshot.dailyStudyHours,
+    strongestSubjects: snapshot.strongestSubjects,
+    weakestSubjects: snapshot.weakestSubjects,
+    daysToNextExam: snapshot.daysToNextExam,
+    nextExamLabel: snapshot.nextExamLabel,
+    nextExamSubject: snapshot.nextExamSubject,
+    recentAccuracy: snapshot.recentAccuracy,
+  };
+}
+
+function summarizeArtifactReply(artifact: AcademicArtifactPayload): string {
+  const { summary } = artifact;
+  const parts: string[] = [];
+  if (summary.actualCount === 0) {
+    parts.push(`I checked the database for "${artifact.title}" and found 0 verified matching questions.`);
+  } else if (artifact.kind === 'paper') {
+    parts.push(
+      `Ready: ${artifact.title} (${summary.actualCount} questions, ${artifact.totalMarks} marks${artifact.durationMinutes > 0 ? `, ${artifact.durationMinutes} min` : ''}).`,
+    );
+  } else {
+    parts.push(
+      `Ready: ${artifact.title} (${summary.actualCount} questions, ${artifact.totalMarks} total marks).`,
+    );
+  }
+
+  if (summary.actualCount > 0) {
+    parts.push(`Sources: ${summary.retrievedCount} retrieved from the bank, ${summary.generatedCount} generated CBSE-pattern practice.`);
+  }
+  if (summary.warnings.length > 0) {
+    parts.push(summary.warnings.join(' '));
+  }
+  return parts.join('\n\n');
+}
+
+function deriveRegainSource(artifact: AcademicArtifactPayload): RegainSource {
+  const keys = Object.keys(artifact.summary.sourceBreakdown);
+  if (keys.length === 1 && keys[0] === 'PYQ') return 'Actual PYQ';
+  if (keys.length === 1 && keys[0] === 'NCERT') return 'NCERT';
+  if (keys.length === 1 && keys[0] === 'EXEMPLAR') return 'Exemplar';
+  if (keys.length === 1 && keys[0] === 'SAMPLE') return 'Sample';
+  return 'Generated CBSE-pattern';
+}
+
 export async function GET(): Promise<Response> {
   try {
     const studentId = await getCurrentStudentId();
     if (!studentId) return Response.json({ error: 'Unauthorized' }, { status: 401 });
-    const conversation = await getRegainConversation(studentId);
-    return Response.json({ messages: conversation.messages, activeSession: conversation.session, latestSession: conversation.latestSession });
+    const [conversation, studentRow] = await Promise.all([
+      getRegainConversation(studentId),
+      getDb().student.findUnique({ where: { id: studentId }, select: { className: true } }),
+    ]);
+    const studentClassLevel = parseStudentClassLevel(studentRow?.className);
+    const artifactIds = conversation.messages
+      .map((message) => message.meta?.artifactId)
+      .filter((id): id is string => typeof id === 'string' && id.length > 0);
+    const artifacts = await hydrateArtifactsByIds(studentId, artifactIds, studentClassLevel);
+    const messages = conversation.messages.map((message) => {
+      const artifactId = message.meta?.artifactId;
+      const artifact = artifactId ? artifacts.get(artifactId) : undefined;
+      if (!artifact || !message.meta) return message;
+      return {
+        ...message,
+        meta: {
+          ...message.meta,
+          artifact,
+        },
+      };
+    });
+    return Response.json({ messages, activeSession: conversation.session, latestSession: conversation.latestSession });
   } catch {
     return Response.json({ error: 'Failed to load REGAIN conversation' }, { status: 500 });
   }
@@ -82,7 +155,155 @@ export async function POST(request: Request): Promise<Response> {
     });
 
     const recentMessages = await db.chatMessage.findMany({ where: { studentId }, orderBy: { createdAt: 'desc' }, take: 80 });
-    const history = [...recentMessages].reverse()
+    const orderedRecent = [...recentMessages].reverse();
+    const snapshot = await getStudentAcademicSnapshot(studentId);
+    const studentClassLevel = parseStudentClassLevel(snapshot.className);
+
+    // Strict grade scoping: refuse cross-grade requests on normal turns
+    if (action === 'normal') {
+      const gradeRefusal = checkPromptGradeMismatch(parsed.data.message, studentClassLevel);
+      if (gradeRefusal) {
+        await db.chatMessage.create({
+          data: {
+            studentId,
+            role: 'assistant',
+            content: gradeRefusal,
+            metaJson: JSON.stringify({
+              mode,
+              subject,
+              chapter,
+              step: learningSession.currentStep,
+              evaluation: 'question',
+              masteryDelta: 0,
+              sourceType: 'Generated CBSE-pattern',
+              sourceRef: null,
+              action,
+              sessionId: learningSession.id,
+              kind: 'teaching',
+              gradeLockedRefusal: true,
+            }),
+          },
+        });
+        return Response.json({
+          reply: gradeRefusal,
+          mode,
+          mastery: learningSession.mastery,
+          currentStep: learningSession.currentStep,
+          evaluation: 'question',
+          masteryDelta: 0,
+          checkQuestion: null,
+          sourceType: 'Generated CBSE-pattern',
+          sourceRef: null,
+          sourceMode: 'mentor-engine',
+          needsClarification: true,
+          gradeLockedRefusal: true,
+          snapshotSummary: buildSnapshotSummary(snapshot),
+        });
+      }
+
+      const catalog = await loadQuestionCatalog(studentClassLevel);
+      const intent = parseAcademicIntent(parsed.data.message, {
+        studentClassName: snapshot.className,
+        lockedClassLevel: studentClassLevel,
+        activeSubject: subject,
+        activeChapter: chapter,
+        recentMessages: orderedRecent.map((m) => ({
+          role: m.role === 'assistant' ? 'assistant' as const : 'user' as const,
+          content: m.content,
+        })),
+        catalog,
+      });
+
+      if (intent.isGenerationIntent) {
+        if (intent.clarificationPrompt || !intent.request) {
+          const reply = intent.clarificationPrompt ?? 'Please share the subject, class, or chapters you would like me to generate questions for.';
+          await db.chatMessage.create({
+            data: {
+              studentId,
+              role: 'assistant',
+              content: reply,
+              metaJson: JSON.stringify({
+                mode,
+                subject,
+                chapter,
+                step: learningSession.currentStep,
+                evaluation: 'question',
+                masteryDelta: 0,
+                sourceType: 'Generated CBSE-pattern',
+                sourceRef: null,
+                action,
+                sessionId: learningSession.id,
+                kind: 'teaching',
+              }),
+            },
+          });
+          return Response.json({
+            reply,
+            mode,
+            mastery: learningSession.mastery,
+            currentStep: learningSession.currentStep,
+            evaluation: 'question',
+            masteryDelta: 0,
+            checkQuestion: null,
+            sourceType: 'Generated CBSE-pattern',
+            sourceRef: null,
+            sourceMode: 'mentor-engine',
+            needsClarification: true,
+            snapshotSummary: buildSnapshotSummary(snapshot),
+          });
+        }
+
+        const artifact = await generateAndPersistArtifact(intent.request, studentId, studentClassLevel);
+        const artifactSummary = toCompactArtifactMeta(artifact);
+        const reply = summarizeArtifactReply(artifact);
+        const sourceType = deriveRegainSource(artifact);
+        const assistantMeta = {
+          mode,
+          subject: artifact.subject,
+          chapter: artifact.chapters[0] ?? chapter,
+          step: learningSession.currentStep,
+          masteryDelta: 0,
+          sourceType,
+          sourceRef: null,
+          evaluation: 'question' as const,
+          action,
+          sessionId: learningSession.id,
+          kind: 'artifact' as const,
+          artifactId: artifact.id,
+          artifactSummary,
+        };
+
+        await db.chatMessage.create({
+          data: {
+            studentId,
+            role: 'assistant',
+            content: reply,
+            metaJson: JSON.stringify(assistantMeta),
+          },
+        });
+
+        return Response.json({
+          reply,
+          mode,
+          mastery: learningSession.mastery,
+          currentStep: learningSession.currentStep,
+          evaluation: 'question',
+          masteryDelta: 0,
+          checkQuestion: null,
+          sourceType,
+          sourceRef: null,
+          sourceMode: artifact.summary.generationMode === 'live-ai' || artifact.summary.generationMode === 'mixed'
+            ? 'live-ai'
+            : 'mentor-engine',
+          artifactId: artifact.id,
+          artifactSummary,
+          artifact,
+          snapshotSummary: buildSnapshotSummary(snapshot),
+        });
+      }
+    }
+
+    const history = orderedRecent
       .filter((message) => {
         if (!message.metaJson) return false;
         try {
@@ -92,7 +313,6 @@ export async function POST(request: Request): Promise<Response> {
         }
       })
       .map((message) => ({ role: message.role === 'assistant' ? 'assistant' as const : 'user' as const, content: message.content }));
-    const snapshot = await getStudentAcademicSnapshot(studentId);
     const turn = await generateTeachingTurn({
       snapshot,
       mode,
@@ -128,6 +348,7 @@ export async function POST(request: Request): Promise<Response> {
       evaluation: turn.evaluation,
       action,
       sessionId: learningSession.id,
+      kind: 'teaching' as const,
     };
     await db.chatMessage.create({
       data: { studentId, role: 'assistant', content: turn.reply, metaJson: JSON.stringify(assistantMeta) },
@@ -144,19 +365,7 @@ export async function POST(request: Request): Promise<Response> {
       sourceType: turn.sourceType,
       sourceRef: turn.sourceRef,
       sourceMode: turn.sourceMode,
-      snapshotSummary: {
-        studentName: snapshot.studentName,
-        className: snapshot.className,
-        academicTarget: snapshot.academicTarget,
-        ambition: snapshot.ambition,
-        dailyStudyHours: snapshot.dailyStudyHours,
-        strongestSubjects: snapshot.strongestSubjects,
-        weakestSubjects: snapshot.weakestSubjects,
-        daysToNextExam: snapshot.daysToNextExam,
-        nextExamLabel: snapshot.nextExamLabel,
-        nextExamSubject: snapshot.nextExamSubject,
-        recentAccuracy: snapshot.recentAccuracy,
-      },
+      snapshotSummary: buildSnapshotSummary(snapshot),
     });
   } catch {
     return Response.json({ error: 'REGAIN could not process this turn' }, { status: 500 });

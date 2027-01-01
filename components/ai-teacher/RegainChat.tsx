@@ -1,12 +1,15 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import Link from 'next/link';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { ArrowUp, BookOpen, Check, CircleHelp, Lightbulb, RotateCcw, Sparkles, WandSparkles } from 'lucide-react';
+import { ArrowUp, BookOpen, Check, CircleHelp, FileText, Layers, Lightbulb, Lock, RotateCcw, Sparkles, WandSparkles } from 'lucide-react';
+import { AcademicArtifactCard } from '@/components/ai-teacher/AcademicArtifactCard';
 import { CappyMascot } from '@/components/cappy/CappyMascot';
 import { Card } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ProgressRing } from '@/components/ui/ProgressRing';
+import type { AcademicArtifactPayload, CompactArtifactMeta } from '@/lib/academic-engine/types';
 import type {
   RegainAction,
   RegainChatMessage,
@@ -21,6 +24,8 @@ interface RegainChatProps {
   initialMessages: RegainChatMessage[];
   initialSession: RegainLearningSessionSummary | null;
   snapshotSummary: RegainSnapshotSummary;
+  classLevel: number;
+  board: string;
 }
 
 interface TurnResponse {
@@ -34,6 +39,10 @@ interface TurnResponse {
   sourceType: RegainMessageMeta['sourceType'];
   sourceRef: string | null;
   sourceMode: 'live-ai' | 'mentor-engine';
+  artifactId?: string;
+  artifactSummary?: CompactArtifactMeta;
+  artifact?: AcademicArtifactPayload;
+  gradeLockedRefusal?: boolean;
   snapshotSummary: RegainSnapshotSummary;
   error?: string;
 }
@@ -67,8 +76,16 @@ function formatTime(value: string): string {
   return new Intl.DateTimeFormat('en', { hour: 'numeric', minute: '2-digit' }).format(date);
 }
 
-export function RegainChat({ initialMessages, initialSession, snapshotSummary: initialSnapshot }: RegainChatProps) {
+export function RegainChat({
+  initialMessages,
+  initialSession,
+  snapshotSummary: initialSnapshot,
+  classLevel,
+  board,
+}: RegainChatProps) {
   const [messages, setMessages] = useState(initialMessages);
+  const [liveArtifactMessageIds, setLiveArtifactMessageIds] = useState<Record<string, boolean>>({});
+  const [mounted, setMounted] = useState(false);
   const [mode, setMode] = useState<RegainMode>(initialSession?.mode ?? 'step_by_step');
   const [subject, setSubject] = useState(initialSession?.subject ?? 'Math');
   const [chapter, setChapter] = useState(initialSession?.chapter ?? 'Quadratic Equations');
@@ -82,6 +99,41 @@ export function RegainChat({ initialMessages, initialSession, snapshotSummary: i
   const endRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const reduceMotion = useReducedMotion();
+
+  const academicPrompts = useMemo(
+    () => [
+      {
+        label: `Class ${classLevel} Math Std 80m paper`,
+        message: `Generate a difficult Class ${classLevel} Mathematics Standard 80-mark paper`,
+        icon: FileText,
+      },
+      {
+        label: 'Ch 3 Exemplar & PYQ bank',
+        message: 'Make a question bank from Chapter 3 including NCERT Exemplar and PYQs',
+        icon: BookOpen,
+      },
+      {
+        label: 'Combine 5 chapters',
+        message: 'Combine all questions from these 5 chapters',
+        icon: Layers,
+      },
+      {
+        label: '100 Qs: 30 MCQ / 20 AR / 50 desc',
+        message: 'Generate 100 questions: 30 MCQs, 20 Assertion-Reason and 50 descriptive',
+        icon: Sparkles,
+      },
+      {
+        label: 'Hard PYQs · last 5 years',
+        message: 'Create a question bank of only difficult questions from the last 5 years of CBSE papers',
+        icon: CircleHelp,
+      },
+    ],
+    [classLevel],
+  );
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   const latestAssistant = useMemo(() => [...messages].reverse().find((message) => message.role === 'assistant') ?? null, [messages]);
   const latestQuestion = getQuestion(latestAssistant?.meta);
@@ -122,8 +174,9 @@ export function RegainChat({ initialMessages, initialSession, snapshotSummary: i
       });
       const result = await response.json() as TurnResponse;
       if (!response.ok) throw new Error(result.error ?? 'REGAIN could not answer right now.');
+      const assistantMessageId = `assistant-${Date.now()}`;
       const assistantMessage: RegainChatMessage = {
-        id: `assistant-${Date.now()}`,
+        id: assistantMessageId,
         role: 'assistant',
         content: result.reply,
         createdAt: new Date().toISOString(),
@@ -137,8 +190,13 @@ export function RegainChat({ initialMessages, initialSession, snapshotSummary: i
           sourceType: result.sourceType,
           sourceRef: result.sourceRef,
           evaluation: result.evaluation,
+          ...(result.gradeLockedRefusal ? { gradeLockedRefusal: true } : {}),
+          ...(result.artifact ? { kind: 'artifact' as const, artifactId: result.artifactId, artifactSummary: result.artifactSummary, artifact: result.artifact } : {}),
         },
       };
+      if (result.artifact) {
+        setLiveArtifactMessageIds((current) => ({ ...current, [assistantMessageId]: true }));
+      }
       setMessages((current) => [...current.filter((item) => item.id !== optimisticId), { ...optimistic, id: `user-${Date.now()}` }, assistantMessage]);
       setMastery(result.mastery);
       setCurrentStep(result.currentStep);
@@ -177,8 +235,14 @@ export function RegainChat({ initialMessages, initialSession, snapshotSummary: i
                 <p className="text-xs text-stone">{activeMode.note} · {subject}{chapter ? ` · ${chapter}` : ''} · {sourceMode === 'live-ai' ? 'Live AI' : 'Mentor engine'}</p>
               </div>
             </div>
-            <div className="flex items-center gap-2 rounded-full border border-indigo-100 bg-white/90 px-3 py-1.5 text-xs font-semibold text-indigo-900">
-              <span className="h-2 w-2 rounded-full bg-emerald-500" /> {initialSession?.status === 'completed' ? 'Ready for revision' : 'Learning session'}
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-bold text-indigo-900">
+                <Lock className="h-3.5 w-3.5 text-indigo-600" aria-hidden="true" />
+                Grade lock: Class {classLevel} · {board} only
+              </span>
+              <div className="flex items-center gap-2 rounded-full border border-indigo-100 bg-white/90 px-3 py-1.5 text-xs font-semibold text-indigo-900">
+                <span className="h-2 w-2 rounded-full bg-emerald-500" /> {initialSession?.status === 'completed' ? 'Ready for revision' : 'Learning session'}
+              </div>
             </div>
           </div>
           <div className="mt-4 flex flex-wrap gap-2" role="group" aria-label="Choose a learning mode">
@@ -210,19 +274,39 @@ export function RegainChat({ initialMessages, initialSession, snapshotSummary: i
               <AnimatePresence initial={false}>
                 {messages.map((message) => {
                   const assistant = message.role === 'assistant';
+                  const isGradeRefusal = assistant && Boolean(message.meta?.gradeLockedRefusal);
+                  const isLiveArtifact = assistant && Boolean(liveArtifactMessageIds[message.id]) && Boolean(message.meta?.artifact);
                   return (
                     <motion.div key={message.id} initial={reduceMotion ? false : { opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: reduceMotion ? 0 : 0.22 }} className={`flex items-end gap-2.5 ${assistant ? 'justify-start' : 'justify-end'}`}>
-                      {assistant ? <CappyMascot expression="focus" size={42} className="mb-1" /> : null}
-                      <div className={`max-w-[88%] rounded-2xl px-4 py-3 shadow-sm sm:max-w-[80%] ${assistant ? 'rounded-bl-md border border-indigo-100 bg-white text-ink' : 'rounded-br-md bg-gradient-to-br from-indigo-600 via-violet-600 to-indigo-700 text-white'}`}>
-                        <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{message.content}</p>
-                        <div className={`mt-2 flex flex-wrap items-center gap-2 text-[10px] ${assistant ? 'text-slate-500' : 'text-white/70'}`}>
+                      {assistant ? <CappyMascot expression="focus" size={42} className="mb-1 shrink-0" /> : null}
+                      <div className={`min-w-0 max-w-[90%] rounded-2xl px-4 py-3 shadow-sm sm:max-w-[85%] ${assistant ? (isGradeRefusal ? 'rounded-bl-md border border-amber-300 bg-amber-50 text-amber-950' : 'rounded-bl-md border border-indigo-100 bg-white text-ink') : 'rounded-br-md bg-gradient-to-br from-indigo-600 via-violet-600 to-indigo-700 text-white'}`}>
+                        {isGradeRefusal ? (
+                          <div className="flex flex-col gap-2">
+                            <p className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.12em] text-amber-800">
+                              <Lock className="h-3.5 w-3.5" aria-hidden="true" /> Grade lock active
+                            </p>
+                            <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{message.content}</p>
+                            <Link href="/profile" className="w-fit rounded-full border border-amber-300 bg-white px-3 py-1 text-xs font-semibold text-amber-900 transition hover:bg-amber-100">
+                              Update class in Profile
+                            </Link>
+                          </div>
+                        ) : (
+                          <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{message.content}</p>
+                        )}
+                        {assistant && (message.meta?.artifact || message.meta?.artifactSummary) ? (
+                          <AcademicArtifactCard
+                            artifact={message.meta.artifact}
+                            compact={message.meta.artifactSummary}
+                            compactHistoryMode={!isLiveArtifact}
+                          />
+                        ) : null}
+                        <div className={`mt-2 flex flex-wrap items-center gap-2 text-[10px] ${assistant ? (isGradeRefusal ? 'text-amber-800/80' : 'text-slate-500') : 'text-white/70'}`}>
                           <span>{assistant ? 'REGAIN' : snapshot.studentName}</span>
-                          <span aria-hidden="true">·</span>
-                          <time dateTime={message.createdAt}>{formatTime(message.createdAt)}</time>
-                          {assistant && message.meta?.sourceType ? <span className="rounded-full border border-indigo-100 bg-indigo-50 px-2 py-0.5 font-semibold text-indigo-800">{message.meta.sourceType}</span> : null}
+                          {mounted ? <><span aria-hidden="true">·</span><time dateTime={message.createdAt}>{formatTime(message.createdAt)}</time></> : null}
+                          {assistant && message.meta?.sourceType && !isGradeRefusal ? <span className="rounded-full border border-indigo-100 bg-indigo-50 px-2 py-0.5 font-semibold text-indigo-800">{message.meta.sourceType}</span> : null}
                           {assistant && message.meta?.sourceRef ? <span className="break-all">Source: {message.meta.sourceRef}</span> : null}
                         </div>
-                        {assistant && message.meta?.sourceType === 'Generated CBSE-pattern' ? <p className="mt-1 text-[10px] text-slate-500">Generated for practice; this is not an official CBSE paper question.</p> : null}
+                        {assistant && message.meta?.sourceType === 'Generated CBSE-pattern' && !isGradeRefusal ? <p className="mt-1 text-[10px] text-slate-500">Generated for practice; this is not an official CBSE paper question.</p> : null}
                       </div>
                     </motion.div>
                   );
@@ -253,6 +337,23 @@ export function RegainChat({ initialMessages, initialSession, snapshotSummary: i
           </div>
           <div className="mb-3 grid gap-2 sm:grid-cols-2">
             {starterPrompts.map((prompt) => <button key={prompt.label} type="button" disabled={isSending} onClick={() => startPrompt(prompt)} className="flex min-h-10 items-center gap-2 rounded-xl border border-indigo-100 bg-indigo-50/60 px-3 py-2 text-left text-xs font-semibold text-indigo-900 transition hover:border-cyan-200 hover:bg-cyan-50 disabled:opacity-50"><prompt.icon className="h-4 w-4 shrink-0 text-violet-600" aria-hidden="true" />{prompt.label}</button>)}
+          </div>
+          <div className="mb-3">
+            <p className="mb-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-indigo-700">Academic engine quick prompts · Class {classLevel}</p>
+            <div className="flex flex-wrap gap-1.5">
+              {academicPrompts.map((prompt) => (
+                <button
+                  key={prompt.label}
+                  type="button"
+                  disabled={isSending}
+                  onClick={() => void sendMessage(prompt.message, 'normal')}
+                  className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-cyan-200 bg-gradient-to-r from-white to-cyan-50/80 px-3 py-1 text-[11px] font-semibold text-cyan-950 transition hover:border-indigo-300 hover:bg-indigo-50 disabled:opacity-50"
+                >
+                  <prompt.icon className="h-3.5 w-3.5 shrink-0 text-cyan-700" aria-hidden="true" />
+                  <span>{prompt.label}</span>
+                </button>
+              ))}
+            </div>
           </div>
           <form onSubmit={handleSubmit} className="flex items-end gap-2 rounded-2xl border border-slate-200 bg-white p-2 shadow-inner shadow-slate-100 focus-within:border-indigo-300 focus-within:ring-4 focus-within:ring-indigo-50">
             <label htmlFor="regain-message" className="sr-only">Your answer or question</label>

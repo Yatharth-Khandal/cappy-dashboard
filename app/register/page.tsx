@@ -108,6 +108,7 @@ export default function RegisterPage() {
                 </select>
               </label>
             </div>
+            <p className="text-xs text-slate-500">Your AI Teacher, Question Bank, and Sample Papers will be locked to this class.</p>
             {error ? <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-sm font-medium text-rose-800">{error}</p> : null}
             <button type="submit" disabled={isSubmitting} className="mt-1 inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 via-violet-600 to-cyan-500 px-5 font-semibold text-white shadow-lg shadow-indigo-500/20 transition hover:-translate-y-0.5 hover:shadow-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-65">
               {isSubmitting ? 'Creating account…' : 'Create account'} <ArrowRight className="h-4 w-4" aria-hidden="true" />

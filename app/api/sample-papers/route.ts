@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { getCurrentStudentId } from '@/lib/auth';
+import { getCurrentStudentGrade, getCurrentStudentId, gradeMismatchMessage } from '@/lib/auth';
 import { getDb } from '@/lib/db';
 import { generatePaper, PaperGenerationError, paperRequestSchema } from '@/lib/paperGenerator';
 
@@ -11,11 +11,13 @@ export async function GET(): Promise<Response> {
   try {
     const studentId = await getCurrentStudentId();
     if (!studentId) return Response.json({ error: 'Unauthorized' }, { status: 401 });
+    const grade = await getCurrentStudentGrade(studentId);
+    if (!grade) return Response.json({ error: 'Unauthorized' }, { status: 401 });
 
     const papers = await getDb().generatedPaper.findMany({
-      where: { studentId },
+      where: { studentId, classLevel: grade.classLevel },
       orderBy: { createdAt: 'desc' },
-      select: { id: true, classLevel: true, subject: true, difficulty: true, chaptersJson: true, totalMarks: true, durationMinutes: true, createdAt: true },
+      select: { id: true, classLevel: true, subject: true, difficulty: true, chaptersJson: true, totalMarks: true, durationMinutes: true, kind: true, title: true, createdAt: true },
     });
     return Response.json({ papers: papers.map((paper) => ({
       id: paper.id,
@@ -25,6 +27,8 @@ export async function GET(): Promise<Response> {
       chapters: JSON.parse(paper.chaptersJson) as string[],
       totalMarks: paper.totalMarks,
       durationMinutes: paper.durationMinutes,
+      kind: paper.kind,
+      title: paper.title,
       createdAt: paper.createdAt,
     })) });
   } catch {
@@ -36,6 +40,8 @@ export async function POST(request: Request): Promise<Response> {
   try {
     const studentId = await getCurrentStudentId();
     if (!studentId) return Response.json({ error: 'Unauthorized' }, { status: 401 });
+    const grade = await getCurrentStudentGrade(studentId);
+    if (!grade) return Response.json({ error: 'Unauthorized' }, { status: 401 });
 
     let body: unknown;
     try {
@@ -46,17 +52,22 @@ export async function POST(request: Request): Promise<Response> {
 
     const parsed = requestSchema.safeParse(body);
     if (!parsed.success) return Response.json({ error: 'Invalid paper settings' }, { status: 400 });
+    if (parsed.data.classLevel !== grade.classLevel) {
+      return Response.json({ error: gradeMismatchMessage(grade.classLevel) }, { status: 403 });
+    }
     const generated = await generatePaper(parsed.data);
     const paper = await getDb().generatedPaper.create({
       data: {
         studentId,
-        classLevel: generated.classLevel,
+        classLevel: grade.classLevel,
         subject: generated.subject,
         difficulty: generated.difficulty,
         chaptersJson: JSON.stringify(generated.chapters),
         totalMarks: generated.totalMarks,
         durationMinutes: generated.durationMinutes,
         sectionsJson: JSON.stringify(generated.sections),
+        kind: 'paper',
+        title: `Class ${grade.classLevel} ${generated.subject} · ${generated.totalMarks} Marks`,
       },
       select: { id: true, classLevel: true, subject: true, difficulty: true, totalMarks: true, durationMinutes: true, createdAt: true },
     });

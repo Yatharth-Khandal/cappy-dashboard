@@ -661,9 +661,19 @@ function promptFor(input: TeachingTurnInput): string {
   ].join('\n\n');
 }
 
-async function providerText(url: string, init: RequestInit): Promise<string | null> {
+export interface StructuredJsonProviderOptions {
+  maxTokens?: number;
+  timeoutMs?: number;
+  temperature?: number;
+}
+
+export function hasLiveAiProvider(): boolean {
+  return Boolean(process.env.OPENAI_API_KEY || process.env.GEMINI_API_KEY || process.env.ANTHROPIC_API_KEY);
+}
+
+async function providerText(url: string, init: RequestInit, timeoutMs = 12000): Promise<string | null> {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 12000);
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(url, { ...init, signal: controller.signal });
     if (!response.ok) return null;
@@ -680,14 +690,14 @@ function parseJsonText(value: string): unknown {
   return JSON.parse(trimmed) as unknown;
 }
 
-function extractLiveTurn(value: unknown): z.infer<typeof liveTurnSchema> | null {
-  const parsed = liveTurnSchema.safeParse(value);
-  return parsed.success ? parsed.data : null;
-}
-
-async function callLiveProvider(input: TeachingTurnInput): Promise<ReturnType<typeof extractLiveTurn> | null> {
-  const systemPrompt = promptFor(input);
-  const history = input.history.slice(-12);
+export async function callStructuredJsonProvider(
+  systemPrompt: string,
+  messages: Array<{ role: 'user' | 'assistant'; content: string }>,
+  options: StructuredJsonProviderOptions = {},
+): Promise<unknown | null> {
+  const maxTokens = options.maxTokens ?? 1000;
+  const timeoutMs = options.timeoutMs ?? 12000;
+  const temperature = options.temperature ?? 0.2;
   const openAiKey = process.env.OPENAI_API_KEY;
   const geminiKey = process.env.GEMINI_API_KEY;
   const anthropicKey = process.env.ANTHROPIC_API_KEY;
@@ -698,16 +708,16 @@ async function callLiveProvider(input: TeachingTurnInput): Promise<ReturnType<ty
       headers: { authorization: `Bearer ${openAiKey}`, 'content-type': 'application/json' },
       body: JSON.stringify({
         model: process.env.OPENAI_MODEL ?? 'gpt-5.5',
-        messages: [{ role: 'system', content: systemPrompt }, ...history],
+        messages: [{ role: 'system', content: systemPrompt }, ...messages],
         response_format: { type: 'json_object' },
-        max_completion_tokens: 1000,
+        max_completion_tokens: maxTokens,
       }),
-    });
+    }, timeoutMs);
     if (body) {
       try {
         const response = JSON.parse(body) as { choices?: Array<{ message?: { content?: string | null } }> };
         const content = response.choices?.[0]?.message?.content;
-        if (content) return extractLiveTurn(parseJsonText(content));
+        if (content) return parseJsonText(content);
       } catch {
         return null;
       }
@@ -721,15 +731,15 @@ async function callLiveProvider(input: TeachingTurnInput): Promise<ReturnType<ty
       headers: { 'x-goog-api-key': geminiKey, 'content-type': 'application/json' },
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: history.map((item) => ({ role: item.role === 'assistant' ? 'model' : 'user', parts: [{ text: item.content }] })),
-        generationConfig: { responseMimeType: 'application/json', temperature: 0.2, maxOutputTokens: 1000 },
+        contents: messages.map((item) => ({ role: item.role === 'assistant' ? 'model' : 'user', parts: [{ text: item.content }] })),
+        generationConfig: { responseMimeType: 'application/json', temperature, maxOutputTokens: maxTokens },
       }),
-    });
+    }, timeoutMs);
     if (body) {
       try {
         const response = JSON.parse(body) as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
         const content = response.candidates?.[0]?.content?.parts?.map((part) => part.text ?? '').join('');
-        if (content) return extractLiveTurn(parseJsonText(content));
+        if (content) return parseJsonText(content);
       } catch {
         return null;
       }
@@ -743,22 +753,36 @@ async function callLiveProvider(input: TeachingTurnInput): Promise<ReturnType<ty
       headers: { 'x-api-key': anthropicKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
       body: JSON.stringify({
         model: process.env.ANTHROPIC_MODEL ?? 'claude-haiku-5-5',
-        max_tokens: 1000,
+        max_tokens: maxTokens,
         system: systemPrompt,
-        messages: history,
+        messages,
       }),
-    });
+    }, timeoutMs);
     if (body) {
       try {
         const response = JSON.parse(body) as { content?: Array<{ type?: string; text?: string }> };
         const content = response.content?.find((item) => item.type === 'text')?.text;
-        if (content) return extractLiveTurn(parseJsonText(content));
+        if (content) return parseJsonText(content);
       } catch {
         return null;
       }
     }
   }
   return null;
+}
+
+function extractLiveTurn(value: unknown): z.infer<typeof liveTurnSchema> | null {
+  const parsed = liveTurnSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+
+async function callLiveProvider(input: TeachingTurnInput): Promise<ReturnType<typeof extractLiveTurn> | null> {
+  const raw = await callStructuredJsonProvider(promptFor(input), input.history.slice(-12), {
+    maxTokens: 1000,
+    timeoutMs: 12000,
+    temperature: 0.2,
+  });
+  return raw === null ? null : extractLiveTurn(raw);
 }
 
 function normalizeLiveTurn(input: TeachingTurnInput, output: NonNullable<ReturnType<typeof extractLiveTurn>>): TeachingTurn {

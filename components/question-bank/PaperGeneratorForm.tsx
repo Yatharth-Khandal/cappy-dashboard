@@ -40,15 +40,23 @@ function sameItems(left: string[], right: string[]): boolean {
   return left.length === right.length && left.every((item, index) => item === right[index]);
 }
 
-export function PaperGeneratorForm({ catalog, savedPapers }: { catalog: PaperCatalogItem[]; savedPapers: SavedPaperSummary[] }) {
+export function PaperGeneratorForm({
+  lockedClassLevel,
+  catalog,
+  savedPapers,
+}: {
+  lockedClassLevel: number;
+  catalog: PaperCatalogItem[];
+  savedPapers: SavedPaperSummary[];
+}) {
   const router = useRouter();
   const notify = useToast();
-  const [classLevel, setClassLevel] = useState(10);
+  const classLevel = lockedClassLevel;
   const subjects = useMemo(() => [...new Set(catalog.filter((item) => item.classLevel === classLevel).map((item) => item.subject))].sort((a, b) => a.localeCompare(b)), [catalog, classLevel]);
   const [subject, setSubject] = useState(subjects.includes('Math') ? 'Math' : subjects[0] ?? '');
   const chapterOptions = useMemo(() => [...new Set(catalog.filter((item) => item.classLevel === classLevel && item.subject === subject).map((item) => item.chapter))].sort((a, b) => a.localeCompare(b)), [catalog, classLevel, subject]);
   const [chapters, setChapters] = useState<string[]>(() => {
-    const first = catalog.find((item) => item.classLevel === 10 && item.subject === 'Math')?.chapter ?? catalog[0]?.chapter;
+    const first = catalog.find((item) => item.classLevel === classLevel && item.subject === 'Math')?.chapter ?? catalog[0]?.chapter;
     return first ? [first] : [];
   });
   const [difficulty, setDifficulty] = useState<'Easy' | 'Medium' | 'Hard' | 'Mixed'>('Mixed');
@@ -146,10 +154,14 @@ export function PaperGeneratorForm({ catalog, savedPapers }: { catalog: PaperCat
             </div>
 
             <div className="grid gap-2">
-              <label htmlFor="paper-class" className="text-sm font-bold text-indigo-950">Class</label>
-              <select id="paper-class" value={classLevel} onChange={(event) => setClassLevel(Number(event.target.value))} className="min-h-11 rounded-xl border border-indigo-100 bg-white px-3 text-sm font-semibold text-indigo-950 outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100">
-                {[9, 10, 11, 12].map((level) => <option key={level} value={level}>Class {level}</option>)}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label htmlFor="paper-class" className="text-sm font-bold text-indigo-950">Class</label>
+                <span className="rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-[11px] font-bold text-indigo-800">Class {lockedClassLevel} locked</span>
+              </div>
+              <select id="paper-class" value={String(lockedClassLevel)} disabled className="min-h-11 cursor-not-allowed rounded-xl border border-indigo-200 bg-indigo-50/70 px-3 text-sm font-semibold text-indigo-950 opacity-90">
+                <option value={String(lockedClassLevel)}>Class {lockedClassLevel} · CBSE</option>
               </select>
+              <p className="text-xs text-slate-500">Papers are scoped to your registered class. <Link href="/profile" className="font-semibold text-indigo-700 underline underline-offset-2 hover:text-violet-700">Change in Profile</Link></p>
             </div>
 
             <fieldset className="grid gap-2">

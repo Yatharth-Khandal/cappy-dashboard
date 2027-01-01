@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { getCurrentStudentId } from '@/lib/auth';
+import { getCurrentStudentGrade, getCurrentStudentId, gradeMismatchMessage } from '@/lib/auth';
 import { getDb } from '@/lib/db';
 
 export const dynamic = 'force-dynamic';
@@ -14,6 +14,8 @@ export async function POST(request: Request): Promise<Response> {
   try {
     const studentId = await getCurrentStudentId();
     if (!studentId) return Response.json({ error: 'Unauthorized' }, { status: 401 });
+    const grade = await getCurrentStudentGrade(studentId);
+    if (!grade) return Response.json({ error: 'Unauthorized' }, { status: 401 });
 
     let body: unknown;
     try {
@@ -26,16 +28,19 @@ export async function POST(request: Request): Promise<Response> {
     if (!parsed.success) return Response.json({ error: 'Invalid body' }, { status: 400 });
 
     const db = getDb();
-    const question = await db.question.findUnique({ where: { id: parsed.data.questionId }, select: { id: true } });
+    const question = await db.question.findUnique({ where: { id: parsed.data.questionId }, select: { id: true, classLevel: true } });
     if (!question) return Response.json({ error: 'Question not found' }, { status: 404 });
+    if (question.classLevel !== grade.classLevel) {
+      return Response.json({ error: gradeMismatchMessage(grade.classLevel) }, { status: 403 });
+    }
 
     const attempt = await db.questionAttempt.create({
       data: { ...parsed.data, studentId },
       select: { id: true, questionId: true, selectedAnswer: true, isCorrect: true, createdAt: true },
     });
     const [attempted, correct] = await Promise.all([
-      db.questionAttempt.count({ where: { studentId } }),
-      db.questionAttempt.count({ where: { studentId, isCorrect: true } }),
+      db.questionAttempt.count({ where: { studentId, question: { classLevel: grade.classLevel } } }),
+      db.questionAttempt.count({ where: { studentId, isCorrect: true, question: { classLevel: grade.classLevel } } }),
     ]);
 
     return Response.json({

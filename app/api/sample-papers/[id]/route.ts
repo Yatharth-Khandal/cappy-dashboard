@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { getCurrentStudentId } from '@/lib/auth';
+import { getCurrentStudentGrade, getCurrentStudentId, gradeMismatchMessage } from '@/lib/auth';
 import { getDb } from '@/lib/db';
 import type { PaperSection } from '@/lib/paperGenerator';
 
@@ -15,11 +15,16 @@ export async function GET(_request: Request, { params }: RouteContext): Promise<
   try {
     const studentId = await getCurrentStudentId();
     if (!studentId) return Response.json({ error: 'Unauthorized' }, { status: 401 });
+    const grade = await getCurrentStudentGrade(studentId);
+    if (!grade) return Response.json({ error: 'Unauthorized' }, { status: 401 });
     const parsedParams = routeParamsSchema.safeParse(params);
     if (!parsedParams.success) return Response.json({ error: 'Invalid paper id' }, { status: 400 });
 
     const paper = await getDb().generatedPaper.findUnique({ where: { id: parsedParams.data.id } });
     if (!paper || paper.studentId !== studentId) return Response.json({ error: 'Paper not found' }, { status: 404 });
+    if (paper.classLevel !== grade.classLevel) {
+      return Response.json({ error: gradeMismatchMessage(grade.classLevel) }, { status: 403 });
+    }
     let sections: PaperSection[];
     let chapters: string[];
     try {
@@ -38,6 +43,8 @@ export async function GET(_request: Request, { params }: RouteContext): Promise<
         chapters,
         totalMarks: paper.totalMarks,
         durationMinutes: paper.durationMinutes,
+        kind: paper.kind,
+        title: paper.title,
         createdAt: paper.createdAt,
         sections,
       },

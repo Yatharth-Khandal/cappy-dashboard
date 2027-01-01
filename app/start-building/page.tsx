@@ -17,7 +17,7 @@ export default async function StartBuildingPage() {
   const studentId = await getCurrentStudentId();
   if (!studentId) redirect('/login');
 
-  const student = await getDb().student.findUnique({ where: { id: studentId }, select: { name: true } });
+  const student = await getDb().student.findUnique({ where: { id: studentId }, select: { name: true, className: true, board: true } });
   if (!student) redirect('/login');
 
   const [sessions, summary] = await Promise.all([
@@ -34,7 +34,7 @@ export default async function StartBuildingPage() {
   return (
     <PageTransition>
       <main className="min-h-screen bg-transparent">
-        <Navbar studentName={student.name} />
+        <Navbar studentName={student.name} studentClass={student.className} board={student.board} />
         <div className="mx-auto grid max-w-6xl gap-9 px-4 py-8 sm:px-6 sm:py-10 lg:gap-11 lg:px-8 lg:py-14">
           <Reveal>
             <header className="border-b border-hairline pb-7">

@@ -1,3 +1,5 @@
+import type { AcademicArtifactPayload, CompactArtifactMeta } from '@/lib/academic-engine/types';
+
 export const REGAIN_MODES = ['socratic', 'step_by_step', 'hint_ladder', 'quick_quiz', 'teach_back'] as const;
 export type RegainMode = (typeof REGAIN_MODES)[number];
 
@@ -28,6 +30,11 @@ export interface RegainMessageMeta {
   evaluation?: RegainEvaluation;
   action?: RegainAction;
   sessionId?: string;
+  kind?: 'teaching' | 'artifact';
+  artifactId?: string;
+  artifactSummary?: CompactArtifactMeta;
+  artifact?: AcademicArtifactPayload;
+  gradeLockedRefusal?: boolean;
 }
 
 export interface RegainChatMessage {

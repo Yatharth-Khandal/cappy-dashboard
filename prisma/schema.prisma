@@ -98,6 +98,8 @@ model Question {
   difficulty    String
   sourceType    String
   sourceRef     String
+  year          Int?
+  courseVariant String?
   questionText  String
   optionsJson   String?
   answerText    String
@@ -124,17 +126,21 @@ model QuestionAttempt {
 }
 
 model GeneratedPaper {
-  id              String   @id @default(cuid())
-  studentId       String
-  student         Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
-  classLevel      Int
-  subject         String
-  difficulty      String
-  chaptersJson    String
-  totalMarks      Int
-  durationMinutes Int
-  sectionsJson    String
-  createdAt       DateTime @default(now())
+  id               String   @id @default(cuid())
+  studentId        String
+  student          Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  classLevel       Int
+  subject          String
+  difficulty       String
+  chaptersJson     String
+  totalMarks       Int
+  durationMinutes  Int
+  sectionsJson     String
+  kind             String   @default("paper")
+  title            String?
+  sourceFilterJson String?
+  summaryJson      String?
+  createdAt        DateTime @default(now())
 
   @@index([studentId, createdAt])
 }

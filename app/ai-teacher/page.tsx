@@ -7,8 +7,9 @@ import { RegainChat } from '@/components/ai-teacher/RegainChat';
 import { Badge } from '@/components/ui/Badge';
 import { PageTransition } from '@/components/ui/motion/PageTransition';
 import { Reveal } from '@/components/ui/motion/Reveal';
-import { getCurrentStudentId } from '@/lib/auth';
+import { getCurrentStudentId, parseStudentClassLevel } from '@/lib/auth';
 import { getRegainConversation, getStudentAcademicSnapshot } from '@/lib/regain';
+import { hydrateArtifactsByIds } from '@/lib/academic-engine/generator';
 import { redirect } from 'next/navigation';
 
 export default async function AiTeacherPage() {
@@ -19,15 +20,25 @@ export default async function AiTeacherPage() {
     getStudentAcademicSnapshot(studentId),
     getRegainConversation(studentId),
   ]);
-  const initialMessages = conversation.messages.map((message) => ({
-    ...message,
-    createdAt: message.createdAt.toISOString(),
-  }));
+  const studentClassLevel = parseStudentClassLevel(snapshot.className);
+  const artifactIds = conversation.messages
+    .map((message) => message.meta?.artifactId)
+    .filter((id): id is string => typeof id === 'string' && id.length > 0);
+  const artifacts = await hydrateArtifactsByIds(studentId, artifactIds, studentClassLevel);
+  const initialMessages = conversation.messages.map((message) => {
+    const artifactId = message.meta?.artifactId;
+    const artifact = artifactId ? artifacts.get(artifactId) : undefined;
+    return {
+      ...message,
+      createdAt: message.createdAt.toISOString(),
+      meta: artifact && message.meta ? { ...message.meta, artifact } : message.meta,
+    };
+  });
 
   return (
     <PageTransition>
       <main className="min-h-screen bg-transparent">
-        <Navbar studentName={snapshot.studentName} />
+        <Navbar studentName={snapshot.studentName} studentClass={String(studentClassLevel)} board={snapshot.board} />
         <div className="mx-auto grid max-w-6xl gap-7 px-4 py-7 sm:px-6 sm:py-9 lg:gap-9 lg:px-8 lg:py-12">
           <Reveal>
             <header className="relative overflow-hidden rounded-[2rem] border border-white/80 bg-gradient-to-br from-indigo-700 via-violet-600 to-cyan-500 p-6 text-white shadow-xl shadow-indigo-950/10 sm:p-8 lg:p-10">
@@ -54,6 +65,8 @@ export default async function AiTeacherPage() {
           <RegainChat
             initialMessages={initialMessages}
             initialSession={conversation.latestSession}
+            classLevel={studentClassLevel}
+            board={snapshot.board}
             snapshotSummary={{
               studentName: snapshot.studentName,
               className: snapshot.className,

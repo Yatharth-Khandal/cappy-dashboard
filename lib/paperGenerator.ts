@@ -63,8 +63,8 @@ export interface GeneratedPaperPayload {
   sections: PaperSection[];
 }
 
-const generatedReference = 'Generated CBSE-pattern practice question (not an official CBSE paper or PYQ)';
-const marksByType: Record<PaperQuestionType, number> = {
+export const generatedReference = 'Generated CBSE-pattern practice question (not an official CBSE paper or PYQ)';
+export const marksByType: Record<PaperQuestionType, number> = {
   MCQ: 1,
   'Assertion-Reason': 1,
   'Short-Answer': 2,
@@ -84,7 +84,7 @@ function typeBitCount(mask: number): number {
   return count;
 }
 
-function makeMarksPlan(totalMarks: number, selectedTypes: PaperQuestionType[]): PlannedItem[] {
+export function makeMarksPlan(totalMarks: number, selectedTypes: PaperQuestionType[]): PlannedItem[] {
   const states: Array<Map<number, PlannedItem[]>> = Array.from({ length: totalMarks + 1 }, () => new Map());
   states[0]?.set(0, []);
 
@@ -123,7 +123,7 @@ function makeMarksPlan(totalMarks: number, selectedTypes: PaperQuestionType[]): 
   return bestPlan;
 }
 
-function parseOptions(optionsJson: string | null): string[] {
+export function parseOptions(optionsJson: string | null): string[] {
   if (!optionsJson) return [];
   try {
     const value: unknown = JSON.parse(optionsJson);
@@ -133,13 +133,13 @@ function parseOptions(optionsJson: string | null): string[] {
   }
 }
 
-function difficultyForQuestion(requested: PaperRequest['difficulty'], index: number): Exclude<PaperRequest['difficulty'], 'Mixed'> {
+export function difficultyForQuestion(requested: PaperRequest['difficulty'], index: number): Exclude<PaperRequest['difficulty'], 'Mixed'> {
   if (requested !== 'Mixed') return requested;
   const values: Exclude<PaperRequest['difficulty'], 'Mixed'>[] = ['Easy', 'Medium', 'Medium', 'Hard'];
   return values[index % values.length] ?? 'Medium';
 }
 
-function sectionFor(type: PaperQuestionType): { code: string; heading: string } {
+export function sectionFor(type: PaperQuestionType): { code: string; heading: string } {
   if (type === 'MCQ' || type === 'Assertion-Reason') return { code: 'A', heading: 'Objective Questions' };
   if (type === 'Short-Answer') return { code: 'B', heading: 'Short Answer Questions' };
   if (type === 'Numerical') return { code: 'C', heading: 'Numerical Questions' };
@@ -147,7 +147,7 @@ function sectionFor(type: PaperQuestionType): { code: string; heading: string } 
   return { code: 'E', heading: 'Case-Based Questions' };
 }
 
-function generatedFromReference(
+export function generatedFromReference(
   reference: Question,
   chapter: string,
   type: PaperQuestionType,
@@ -212,7 +212,7 @@ function generatedFromReference(
   };
 }
 
-function fromBankQuestion(question: Question, marks: number, difficulty: Exclude<PaperRequest['difficulty'], 'Mixed'>, number: number): Omit<PaperQuestion, 'internalChoice'> {
+export function fromBankQuestion(question: Question, marks: number, difficulty: Exclude<PaperRequest['difficulty'], 'Mixed'>, number: number): Omit<PaperQuestion, 'internalChoice'> {
   return {
     number,
     type: question.type as PaperQuestionType,

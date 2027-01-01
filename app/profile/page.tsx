@@ -16,7 +16,7 @@ export default async function ProfilePage() {
 
   return (
     <main className="min-h-screen bg-transparent">
-      <Navbar studentName={student.name} />
+      <Navbar studentName={student.name} studentClass={student.className} board={student.board} />
       <ProfileForm student={profile} />
     </main>
   );

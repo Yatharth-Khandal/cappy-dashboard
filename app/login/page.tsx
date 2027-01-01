@@ -123,7 +123,7 @@ export default function LoginPage() {
             onClick={() => void login({ email: 'aarav@demo.com', password: 'password123' })}
             className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border border-indigo-200 bg-gradient-to-r from-indigo-50 via-violet-50 to-cyan-50 px-4 text-sm font-semibold text-indigo-900 transition hover:border-indigo-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 disabled:opacity-60"
           >
-            <Sparkles className="h-4 w-4 text-violet-600" aria-hidden="true" /> Try Demo Student (Aarav)
+            <Sparkles className="h-4 w-4 text-violet-600" aria-hidden="true" /> Try Demo Student (Aarav — Class 10 · CBSE)
           </button>
           <p className="mt-6 text-center text-sm text-stone">New to Cappy? <Link href="/register" className="font-semibold text-indigo-700 underline decoration-indigo-300 underline-offset-4 hover:text-violet-700">Create an account</Link></p>
         </section>

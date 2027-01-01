@@ -30,7 +30,7 @@ export default async function HomePage() {
   return (
     <PageTransition>
       <main className="min-h-screen bg-transparent">
-        <Navbar studentName={payload.student.name} xp={payload.cappy?.xp} streak={payload.cappy?.streak} />
+        <Navbar studentName={payload.student.name} studentClass={payload.student.className} board={payload.student.board} xp={payload.cappy?.xp} streak={payload.cappy?.streak} />
         <div className="mx-auto grid max-w-6xl gap-9 px-4 py-8 sm:px-6 sm:py-10 lg:gap-12 lg:px-8 lg:py-14">
           <Reveal>
             <div className="grid items-center gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">

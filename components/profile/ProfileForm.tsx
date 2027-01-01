@@ -130,6 +130,7 @@ export function ProfileForm({ student }: { student: ProfileStudent }) {
             </label>
             <label className="grid gap-1.5 text-sm font-bold text-indigo-950"><span className="inline-flex items-center gap-1.5"><GraduationCap className="h-4 w-4 text-indigo-600" aria-hidden="true" />Class</span>
               <select value={className} onChange={(event) => setClassName(event.target.value)} className="min-h-11 rounded-xl border border-indigo-100 bg-white px-3 text-sm font-semibold outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100">{['9', '10', '11', '12'].map((level) => <option key={level} value={level}>Class {level}</option>)}</select>
+              <span className="text-xs font-normal text-slate-500">Changing your class immediately updates the grade lock across Navbar, AI Teacher, Question Bank, and Sample Paper Generator.</span>
             </label>
             <label className="grid gap-1.5 text-sm font-bold text-indigo-950">Board
               <select value={board} onChange={(event) => setBoard(event.target.value)} className="min-h-11 rounded-xl border border-indigo-100 bg-white px-3 text-sm font-semibold outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100"><option value="CBSE">CBSE</option></select>

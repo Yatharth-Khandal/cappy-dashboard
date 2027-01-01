@@ -8,8 +8,8 @@ const registerSchema = z.object({
   name: z.string().trim().min(1).max(100),
   email: z.string().trim().email().max(254).transform((email) => email.toLowerCase()),
   password: z.string().min(6).max(256),
-  className: z.string().trim().min(1).max(100),
-  board: z.string().trim().min(1).max(100),
+  className: z.enum(['9', '10', '11', '12']),
+  board: z.literal('CBSE'),
 });
 
 export async function POST(request: Request): Promise<Response> {

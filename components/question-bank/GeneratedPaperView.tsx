@@ -1,8 +1,8 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { ArrowLeft, Eye, EyeOff, FileText, Printer, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Eye, EyeOff, FileText, Printer, ShieldCheck } from 'lucide-react';
 import { Reveal } from '@/components/ui/motion/Reveal';
 
 interface PrintableQuestion {
@@ -37,6 +37,9 @@ export interface PrintablePaper {
   durationMinutes: number;
   createdAt: string;
   sections: PrintableSection[];
+  kind?: 'paper' | 'question_bank' | 'combine';
+  title?: string | null;
+  warnings?: string[];
 }
 
 const sourceLabels: Record<string, string> = {
@@ -80,8 +83,30 @@ function PaperQuestionBlock({ question, answerKey = false }: { question: Printab
   );
 }
 
-export function GeneratedPaperView({ paper, marksVerified }: { paper: PrintablePaper; marksVerified: boolean }) {
+export function GeneratedPaperView({
+  paper,
+  marksVerified,
+  autoPrint = false,
+}: {
+  paper: PrintablePaper;
+  marksVerified: boolean;
+  autoPrint?: boolean;
+}) {
   const [showAnswers, setShowAnswers] = useState(false);
+  const isQuestionBank = paper.kind === 'question_bank' || paper.kind === 'combine';
+  const headingLabel = paper.kind === 'combine'
+    ? 'Combined Question Bank'
+    : paper.kind === 'question_bank'
+      ? 'Question Bank'
+      : 'Sample Paper';
+  const totalQuestions = paper.sections.reduce((sum, section) => sum + section.questions.length, 0);
+
+  useEffect(() => {
+    if (!autoPrint) return;
+    const timer = window.setTimeout(() => window.print(), 300);
+    return () => window.clearTimeout(timer);
+  }, [autoPrint]);
+
   return (
     <div className="mx-auto max-w-4xl px-4 py-5 sm:px-6 sm:py-8">
       <div className="paper-screen-controls mb-5 flex flex-wrap items-center justify-between gap-3">
@@ -97,13 +122,24 @@ export function GeneratedPaperView({ paper, marksVerified }: { paper: PrintableP
         <article className="paper-sheet rounded-2xl border border-white bg-white px-5 py-7 shadow-xl shadow-indigo-950/10 sm:px-10 sm:py-10">
           <header className="border-b-2 border-slate-900 pb-5 text-center">
             <p className="text-xs font-bold uppercase tracking-[0.22em] text-indigo-700">CBSE-Pattern Practice · Not an Official Paper</p>
-            <h1 className="mt-2 font-serif text-3xl font-bold text-slate-950 sm:text-4xl">Sample Paper</h1>
-            <p className="mt-2 text-xl font-semibold text-slate-900">{paper.subject}</p>
-            <div className="mt-5 grid grid-cols-3 gap-2 border-y border-slate-300 py-3 text-sm text-slate-900">
-              <p><strong>Class:</strong> {paper.classLevel}</p><p><strong>Maximum Marks:</strong> {paper.totalMarks}</p><p><strong>Time Allowed:</strong> {paper.durationMinutes} minutes</p>
+            <h1 className="mt-2 font-serif text-3xl font-bold text-slate-950 sm:text-4xl">{headingLabel}</h1>
+            <p className="mt-2 text-xl font-semibold text-slate-900">{paper.title || paper.subject}</p>
+            <div className={`mt-5 grid gap-2 border-y border-slate-300 py-3 text-sm text-slate-900 ${paper.durationMinutes > 0 ? 'grid-cols-3' : 'grid-cols-2'}`}>
+              <p><strong>Class:</strong> {paper.classLevel}</p>
+              <p><strong>{isQuestionBank ? 'Questions:' : 'Maximum Marks:'}</strong> {isQuestionBank ? totalQuestions : paper.totalMarks}</p>
+              {paper.durationMinutes > 0 ? <p><strong>Time Allowed:</strong> {paper.durationMinutes} minutes</p> : null}
             </div>
             <p className="mt-3 text-xs leading-relaxed text-slate-600">Generated CBSE-pattern practice material. It is not an official CBSE paper, and generated questions are not official PYQs.</p>
           </header>
+
+          {paper.warnings && paper.warnings.length > 0 ? (
+            <div role="note" className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-relaxed text-amber-950">
+              <span className="inline-flex items-start gap-2">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+                <span>{paper.warnings.join(' ')}</span>
+              </span>
+            </div>
+          ) : null}
 
           <section className="mt-5 rounded-xl border border-slate-300 px-4 py-3.5">
             <h2 className="text-sm font-extrabold uppercase tracking-[0.12em] text-slate-950">General Instructions</h2>

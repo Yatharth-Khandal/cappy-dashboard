@@ -10,6 +10,8 @@ import { cn } from '@/lib/cn';
 
 interface NavbarProps {
   studentName: string;
+  studentClass?: string;
+  board?: string;
   xp?: number;
   streak?: number;
 }
@@ -39,7 +41,8 @@ const linkVariants = {
   open: (reduceMotion: boolean) => ({ opacity: 1, y: 0, transition: { duration: reduceMotion ? 0 : 0.2 } }),
 };
 
-export function Navbar({ studentName, xp = 240, streak = 7 }: NavbarProps) {
+export function Navbar({ studentName, studentClass, board = 'CBSE', xp = 240, streak = 7 }: NavbarProps) {
+  const gradeLabel = studentClass ? `Class ${studentClass.replace(/^class\s*/i, '')} · ${board}` : null;
   const pathname = usePathname();
   const router = useRouter();
   const reduceMotion = useReducedMotion();
@@ -132,7 +135,10 @@ export function Navbar({ studentName, xp = 240, streak = 7 }: NavbarProps) {
           </div>
           <button type="button" onClick={() => { setAccountError(''); setAccountMenuOpen((open) => !open); }} aria-haspopup="menu" aria-expanded={accountMenuOpen} className="inline-flex min-h-10 items-center gap-2 rounded-full px-2 transition hover:bg-indigo-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
             <Avatar name={studentName} size="sm" className="bg-sage/10 text-forest" />
-            <span className="max-w-24 truncate text-sm font-medium text-ink">{studentName}</span>
+            <span className="flex flex-col items-start leading-tight">
+              <span className="max-w-24 truncate text-sm font-medium text-ink">{studentName}</span>
+              {gradeLabel ? <span className="whitespace-nowrap text-[10px] font-bold text-indigo-700">{gradeLabel}</span> : null}
+            </span>
             <ChevronDown className={`h-4 w-4 text-stone transition-transform ${accountMenuOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
           </button>
         </div>
@@ -192,7 +198,10 @@ export function Navbar({ studentName, xp = 240, streak = 7 }: NavbarProps) {
                 <div className="flex items-center gap-2">
                   <button type="button" onClick={() => { setAccountError(''); setAccountMenuOpen((open) => !open); }} aria-haspopup="menu" aria-expanded={accountMenuOpen} className="inline-flex min-h-10 items-center gap-2 rounded-full px-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
                     <Avatar name={studentName} size="sm" className="bg-sage/10 text-forest" />
-                    <span className="text-sm font-medium text-ink">{studentName}</span>
+                    <span className="flex flex-col leading-tight">
+                      <span className="text-sm font-medium text-ink">{studentName}</span>
+                      {gradeLabel ? <span className="text-[10px] font-bold text-indigo-700">{gradeLabel}</span> : null}
+                    </span>
                     <ChevronDown className={`h-4 w-4 text-stone transition-transform ${accountMenuOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
                   </button>
                 </div>
