@@ -1,7 +1,10 @@
 import 'server-only';
 
 import { z } from 'zod';
+import { parseStudentClassLevel } from '@/lib/auth';
 import { getDb } from '@/lib/db';
+import { getLearningMemorySummary } from '@/lib/learning-memory';
+import type { ChapterMasteryItem, MisconceptionItem, ReviewScheduleItem } from '@/lib/learning-memory-types';
 import {
   REGAIN_MODES,
   REGAIN_SOURCES,
@@ -18,10 +21,17 @@ import {
 
 export interface StudentAcademicSnapshot extends RegainSnapshotSummary {
   studentId: string;
+  classLevel: number;
   board: string;
   subjects: Array<{ subject: string; accuracy: number; trend: string }>;
   upcomingExams: Array<{ subject: string; label: string; daysRemaining: number }>;
   completedSessions: number;
+  chapterMasteries: ChapterMasteryItem[];
+  dueReviews: ReviewScheduleItem[];
+  recurringMisconceptions: MisconceptionItem[];
+  recentAttempts: Array<{ subject: string; chapter: string; isCorrect: boolean; createdAt: string }>;
+  unfinishedPrioritiesCount: number;
+  weeklyStudyMinutes: number;
 }
 
 interface TeachingFlowStep {
@@ -92,7 +102,8 @@ export function parseRegainLearningState(value: string | null): RegainLearningSt
 
 export async function getStudentAcademicSnapshot(studentId: string): Promise<StudentAcademicSnapshot> {
   const db = getDb();
-  const [student, progress, exams, sessions] = await Promise.all([
+  const weekAgo = new Date(Date.now() - 7 * 86400000);
+  const [student, progress, exams, sessions, unfinishedPrioritiesCount] = await Promise.all([
     db.student.findUnique({
       where: { id: studentId },
       select: {
@@ -109,10 +120,26 @@ export async function getStudentAcademicSnapshot(studentId: string): Promise<Stu
     }),
     db.subjectProgress.findMany({ where: { studentId }, orderBy: { accuracy: 'desc' } }),
     db.exam.findMany({ where: { studentId, examDate: { gte: new Date() } }, orderBy: { examDate: 'asc' }, take: 3 }),
-    db.studySession.findMany({ where: { studentId }, orderBy: { startedAt: 'desc' }, take: 10 }),
+    db.studySession.findMany({ where: { studentId }, orderBy: { startedAt: 'desc' }, take: 20 }),
+    db.priority.count({ where: { studentId, completed: false } }),
   ]);
 
   if (!student) throw new Error('Student was not found');
+  const classLevel = parseStudentClassLevel(student.className);
+  const [memory, recentAttemptRows] = await Promise.all([
+    getLearningMemorySummary(studentId, classLevel),
+    db.questionAttempt.findMany({
+      where: { studentId, question: { classLevel } },
+      orderBy: { createdAt: 'desc' },
+      take: 10,
+      select: {
+        isCorrect: true,
+        createdAt: true,
+        question: { select: { subject: true, chapter: true } },
+      },
+    }),
+  ]);
+
   const now = Date.now();
   const upcomingExams = exams.map((exam) => ({
     subject: exam.subject,
@@ -124,11 +151,15 @@ export async function getStudentAcademicSnapshot(studentId: string): Promise<Stu
   const derivedStrongest = progress.slice(0, 2).map((item) => item.subject);
   const derivedWeakest = [...progress].reverse().slice(0, 2).map((item) => item.subject);
   const recentAccuracyValues = progress.map((item) => item.accuracy).filter(Number.isFinite);
+  const weeklyStudyMinutes = sessions
+    .filter((session) => session.startedAt >= weekAgo)
+    .reduce((sum, session) => sum + session.durationMinutes, 0);
 
   return {
     studentId: student.id,
     studentName: student.name,
     className: student.className,
+    classLevel,
     board: student.board,
     academicTarget: student.academicTarget,
     ambition: student.ambition,
@@ -144,18 +175,55 @@ export async function getStudentAcademicSnapshot(studentId: string): Promise<Stu
     subjects: progress.map(({ subject, accuracy, trend }) => ({ subject, accuracy, trend })),
     upcomingExams,
     completedSessions: sessions.filter((session) => session.objectiveAchieved).length,
+    chapterMasteries: memory.masteries,
+    dueReviews: memory.dueReviews,
+    recurringMisconceptions: memory.recurringMisconceptions,
+    recentAttempts: recentAttemptRows.map((row) => ({
+      subject: row.question.subject,
+      chapter: row.question.chapter,
+      isCorrect: row.isCorrect,
+      createdAt: row.createdAt.toISOString(),
+    })),
+    unfinishedPrioritiesCount,
+    weeklyStudyMinutes,
   };
 }
 
 export function generateProactiveRegainMessage(snapshot: StudentAcademicSnapshot): string {
+  // 1) Due spaced-repetition reviews
+  const firstDue = snapshot.dueReviews[0];
+  if (firstDue) {
+    const conceptPart = firstDue.concept ? ` (${firstDue.concept})` : '';
+    const extra = snapshot.dueReviews.length > 1 ? ` You have ${snapshot.dueReviews.length} reviews due today.` : '';
+    return `A quick spaced-repetition check is due for ${firstDue.subject}: ${firstDue.chapter}${conceptPart}.${extra} Let’s spend 10 minutes strengthening what you learned before moving on.`;
+  }
+
+  // 2) Recurring unresolved misconception
+  const topMisconception = snapshot.recurringMisconceptions.find((item) => !item.resolved);
+  if (topMisconception) {
+    return `I noticed a recurring slip in ${topMisconception.subject} · ${topMisconception.chapter} around “${topMisconception.concept}” (${topMisconception.occurrences} time${topMisconception.occurrences === 1 ? '' : 's'}). Let’s clear that up calmly with one focused check.`;
+  }
+
+  // 3) Upcoming exam within 7 days
+  const urgentExam = snapshot.upcomingExams.find((exam) => exam.daysRemaining <= 7);
+  if (urgentExam) {
+    const weakForExam = snapshot.chapterMasteries.find(
+      (item) => item.subject === urgentExam.subject && (item.status === 'NEEDS_REVISION' || item.status === 'LEARNING'),
+    );
+    const chapterNote = weakForExam ? ` Start with ${weakForExam.chapter} (${weakForExam.masteryScore}% mastery).` : '';
+    return `Your ${urgentExam.subject} ${urgentExam.label} is in ${urgentExam.daysRemaining} day${urgentExam.daysRemaining === 1 ? '' : 's'}.${chapterNote} Let’s focus on your weakest areas first.`;
+  }
+
+  // 4) Unfinished priorities / low weekly minutes / improved accuracy
+  if (snapshot.unfinishedPrioritiesCount > 0) {
+    return `You have ${snapshot.unfinishedPrioritiesCount} unfinished priorit${snapshot.unfinishedPrioritiesCount === 1 ? 'y' : 'ies'} waiting. Pick one small task and build momentum with REGAIN.`;
+  }
+  if (snapshot.weeklyStudyMinutes < 120) {
+    return `You’ve logged ${snapshot.weeklyStudyMinutes} focused minutes this week. One steady 25-minute block today on ${snapshot.weakestSubjects[0] ?? 'a core chapter'} will move things forward.`;
+  }
   const focusSubject = snapshot.weakestSubjects[0] ?? 'one subject';
-  const nextExam = snapshot.daysToNextExam === null
-    ? ''
-    : ` Your ${snapshot.nextExamSubject ?? ''} ${snapshot.nextExamLabel ?? 'assessment'} is in ${snapshot.daysToNextExam} day${snapshot.daysToNextExam === 1 ? '' : 's'}.`;
-  const target = snapshot.academicTarget ? ` You’re working toward ${snapshot.academicTarget}.` : '';
-  const ambition = snapshot.ambition ? ` Your longer-term aim is ${snapshot.ambition}.` : '';
-  const availability = snapshot.dailyStudyHours === null ? '' : ` You have about ${snapshot.dailyStudyHours} study hours available each day.`;
-  return `Let’s make a steady start with ${focusSubject}.${nextExam}${target}${ambition}${availability} REGAIN can teach one idea at a time and check what’s sticking.`;
+  const accuracyNote = snapshot.recentAccuracy !== null ? ` Your recent average accuracy is ${snapshot.recentAccuracy}%.` : '';
+  return `Steady consistency so far.${accuracyNote} Let’s sharpen ${focusSubject} one idea at a time with REGAIN.`;
 }
 
 export async function getRegainConversation(studentId: string): Promise<{
@@ -453,19 +521,37 @@ function makeState(step: TeachingFlowStep, previous: RegainLearningState, additi
 }
 
 function startModeTurn(input: TeachingTurnInput, step: TeachingFlowStep, previous: RegainLearningState): TeachingTurn {
+  const activeChapter = input.chapter?.trim() ?? '';
+  const chapterMastery = input.snapshot.chapterMasteries.find(
+    (item) => item.subject === input.subject && item.chapter.toLowerCase() === activeChapter.toLowerCase(),
+  );
+  const topicMisconception = input.snapshot.recurringMisconceptions.find(
+    (item) => !item.resolved && item.subject === input.subject && item.chapter.toLowerCase() === activeChapter.toLowerCase(),
+  );
+  const needsSimpler = chapterMastery?.status === 'LEARNING' || chapterMastery?.status === 'NEEDS_REVISION';
+  const isProficient = chapterMastery?.status === 'PROFICIENT';
+
+  const memoryPrefix = topicMisconception
+    ? `Quick note before we begin: earlier we spotted a slip on “${topicMisconception.concept}” (${topicMisconception.description}). Let’s address that first.\n\n`
+    : needsSimpler
+      ? 'We’ll keep this step extra small and clear before building up.\n\n'
+      : isProficient
+        ? 'You’re already strong on this chapter, so let’s test it at a sharper exam level.\n\n'
+        : '';
+
   let reply = '';
   let checkQuestion: RegainCheckQuestion | string = step.question;
   if (input.mode === 'socratic') {
-    reply = `Let’s reason it out together. ${step.socraticPrompt}`;
+    reply = `${memoryPrefix}Let’s reason it out together. ${step.socraticPrompt}`;
     checkQuestion = { question: step.socraticPrompt };
   } else if (input.mode === 'step_by_step') {
-    reply = `Step ${input.currentStep + 1}: ${step.concept}\n\nMicro-example: ${step.example}\n\nQuick check: ${step.question.question}`;
+    reply = `${memoryPrefix}Step ${input.currentStep + 1}: ${needsSimpler ? step.concept.split('. ')[0] + '.' : step.concept}\n\nMicro-example: ${step.example}\n\nQuick check: ${step.question.question}`;
   } else if (input.mode === 'hint_ladder') {
-    reply = `We’ll use hints before a full solution. Start with this: ${step.hints[0]} What would you try?`;
+    reply = `${memoryPrefix}We’ll use hints before a full solution. Start with this: ${step.hints[0]} What would you try?`;
   } else if (input.mode === 'quick_quiz') {
-    reply = `Quick Quiz · Question ${Math.min(3, previous.quizIndex + 1)} of 3\n\n${step.question.question}`;
+    reply = `${memoryPrefix}Quick Quiz · Question ${Math.min(3, previous.quizIndex + 1)} of 3\n\n${step.question.question}`;
   } else {
-    reply = `Teach-back time. Explain it in your own words; I’ll check for the key idea and help tighten any gap. ${step.teachBackPrompt}`;
+    reply = `${memoryPrefix}Teach-back time. Explain it in your own words; I’ll check for the key idea and help tighten any gap. ${step.teachBackPrompt}`;
     checkQuestion = { question: step.teachBackPrompt };
   }
   const expectedConcepts = input.mode === 'socratic' ? step.expectedConcepts.slice(0, 1) : step.expectedConcepts;
@@ -649,10 +735,29 @@ function promptFor(input: TeachingTurnInput): string {
     teach_back: 'Use the Feynman technique: ask the student to explain in their own words, then identify gaps and strengthen their explanation.',
   };
   const snapshot = input.snapshot;
+  const activeChapter = input.chapter?.trim() ?? '';
+  const chapterMastery = snapshot.chapterMasteries.find(
+    (item) => item.subject === input.subject && item.chapter.toLowerCase() === activeChapter.toLowerCase(),
+  );
+  const topicMisconceptions = snapshot.recurringMisconceptions.filter(
+    (item) => !item.resolved && item.subject === input.subject && (!activeChapter || item.chapter.toLowerCase() === activeChapter.toLowerCase()),
+  );
+  const adaptiveGuidance = [
+    chapterMastery ? `Chapter mastery: status=${chapterMastery.status}; score=${chapterMastery.masteryScore}%; attempts=${chapterMastery.attemptsCount}.` : 'Chapter mastery: NOT_STARTED.',
+    chapterMastery?.status === 'LEARNING' || chapterMastery?.status === 'NEEDS_REVISION'
+      ? 'Adaptive rule: student is still building foundations on this topic. Use simpler language, smaller steps, and concrete micro-examples.'
+      : chapterMastery?.status === 'PROFICIENT'
+        ? 'Adaptive rule: student is PROFICIENT on this topic. Increase difficulty and ask a sharper CBSE board-level check question.'
+        : 'Adaptive rule: match steady CBSE board-level pacing.',
+    topicMisconceptions.length > 0
+      ? `Recurring unresolved misconception(s) to address FIRST before advancing: ${topicMisconceptions.map((m) => `${m.concept} (${m.description}, seen ${m.occurrences}x)`).join('; ')}.`
+      : 'No recurring unresolved misconceptions recorded on this chapter yet.',
+  ].join(' ');
   return [
     'You are REGAIN, a learning-based pedagogical AI teacher for a CBSE student. Be honest, encouraging, disciplined, realistic, supportive, and occasionally strict about reasoning; never humiliate or manipulate the student. Do not use excessive cheerfulness.',
-    `Student snapshot: name=${snapshot.studentName}; class=${snapshot.className}; board=${snapshot.board}; target=${snapshot.academicTarget ?? 'not set'}; ambition=${snapshot.ambition ?? 'not set'}; daily study availability=${snapshot.dailyStudyHours === null ? 'not recorded' : `${snapshot.dailyStudyHours} hours`}; strongest subjects=${snapshot.strongestSubjects.join(', ') || 'not recorded'}; weakest subjects=${snapshot.weakestSubjects.join(', ') || 'not recorded'}; recent accuracy=${snapshot.recentAccuracy === null ? 'not recorded' : `${snapshot.recentAccuracy}%`}; next exam=${snapshot.nextExamSubject ?? 'none recorded'} ${snapshot.nextExamLabel ?? ''}; days remaining=${snapshot.daysToNextExam ?? 'unknown'}.`,
+    `Student snapshot: name=${snapshot.studentName}; class=${snapshot.className}; board=${snapshot.board}; target=${snapshot.academicTarget ?? 'not set'}; ambition=${snapshot.ambition ?? 'not set'}; daily study availability=${snapshot.dailyStudyHours === null ? 'not recorded' : `${snapshot.dailyStudyHours} hours`}; strongest subjects=${snapshot.strongestSubjects.join(', ') || 'not recorded'}; weakest subjects=${snapshot.weakestSubjects.join(', ') || 'not recorded'}; recent accuracy=${snapshot.recentAccuracy === null ? 'not recorded' : `${snapshot.recentAccuracy}%`}; next exam=${snapshot.nextExamSubject ?? 'none recorded'} ${snapshot.nextExamLabel ?? ''}; days remaining=${snapshot.daysToNextExam ?? 'unknown'}; due reviews=${snapshot.dueReviews.length}.`,
     `Current learning session: mode=${input.mode}; subject=${input.subject}; chapter=${input.chapter ?? 'not specified'}; mastery=${input.mastery}; step=${input.currentStep}.`,
+    adaptiveGuidance,
     `Pending check state: question=${input.state?.checkQuestion?.question ?? 'none yet'}; expected concepts=${input.state?.expectedConcepts.join(', ') ?? 'not set'}; incorrect attempts=${input.state?.attempts ?? 0}; hint level=${input.state?.hintLevel ?? 0}; quiz question index=${input.state?.quizIndex ?? 0}.`,
     `Pedagogical mode rule: ${modeInstructions[input.mode]}`,
     'Ground academic content only in CBSE/NCERT Class 9–12 concepts. Never invent official CBSE question numbers, years, source documents, or PYQ status. When a question is generated, sourceType must be Generated CBSE-pattern. Use Actual PYQ only when an exact verified source is present in context.',

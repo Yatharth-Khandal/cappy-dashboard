@@ -11,9 +11,12 @@ import { Badge } from '@/components/ui/Badge';
 import { StatPill } from '@/components/ui/StatPill';
 import { PageTransition } from '@/components/ui/motion/PageTransition';
 import { Reveal } from '@/components/ui/motion/Reveal';
+import { EmptyState } from '@/components/ui/EmptyState';
 import { getHomepagePayload } from '@/lib/homepage';
+import { getLearningMemorySummary } from '@/lib/learning-memory';
+import { MASTERY_STATUS_LABELS, type MasteryStatus } from '@/lib/learning-memory-types';
 import { getSessionsForStudent } from '@/lib/sessions';
-import { getCurrentStudentId } from '@/lib/auth';
+import { getCurrentStudentId, parseStudentClassLevel } from '@/lib/auth';
 import { redirect } from 'next/navigation';
 
 export default async function ProgressPage() {
@@ -24,6 +27,8 @@ export default async function ProgressPage() {
     getHomepagePayload(studentId),
     getSessionsForStudent(studentId),
   ]);
+  const studentClassLevel = parseStudentClassLevel(payload.student.className);
+  const learningMemory = await getLearningMemorySummary(studentId, studentClassLevel);
 
   const subjects = payload.subjects;
   const averageAccuracy = subjects.length > 0
@@ -104,6 +109,109 @@ export default async function ProgressPage() {
             <Reveal className="min-w-0 xl:col-span-7"><SubjectComparison subjects={subjects} /></Reveal>
             <Reveal delay={0.06} className="min-w-0 xl:col-span-5"><ExamList exams={upcomingExams} className="h-full" /></Reveal>
           </section>
+
+          <Reveal delay={0.08}>
+            <section aria-label="Chapter mastery and spaced repetition" className="rounded-[1.8rem] border border-white/80 bg-white/85 p-5 shadow-lg shadow-indigo-950/5 backdrop-blur-xl sm:p-7">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-hairline pb-4">
+                <div>
+                  <p className="text-xs font-bold uppercase tracking-[0.16em] text-indigo-700">REGAIN learning memory · Class {studentClassLevel}</p>
+                  <h2 className="mt-1 font-serif text-2xl font-medium text-ink">Chapter Mastery &amp; Spaced Repetition</h2>
+                </div>
+                <Link href="/ai-teacher" className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-3.5 text-xs font-semibold text-indigo-900 transition hover:bg-indigo-100">
+                  Review with REGAIN <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </Link>
+              </div>
+
+              <div className="mt-5 grid gap-5 lg:grid-cols-2">
+                <div>
+                  <h3 className="text-sm font-bold text-ink">Mastery by status</h3>
+                  {learningMemory.masteries.length === 0 ? (
+                    <EmptyState
+                      icon={BookOpenCheck}
+                      title="No chapters evaluated yet"
+                      description="Answer check questions in REGAIN or practice in Question Bank to build your mastery map."
+                      className="mt-3 rounded-2xl border border-dashed border-indigo-200 bg-indigo-50/40 px-4"
+                    />
+                  ) : (
+                    <div className="mt-3 grid gap-3">
+                      {(['NEEDS_REVISION', 'LEARNING', 'DEVELOPING', 'PROFICIENT'] as MasteryStatus[]).map((status) => {
+                        const items = learningMemory.byStatus[status];
+                        if (items.length === 0) return null;
+                        const pillTone = status === 'PROFICIENT'
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                          : status === 'DEVELOPING'
+                            ? 'border-cyan-200 bg-cyan-50 text-cyan-800'
+                            : status === 'LEARNING'
+                              ? 'border-amber-200 bg-amber-50 text-amber-800'
+                              : 'border-rose-200 bg-rose-50 text-rose-800';
+                        return (
+                          <div key={status} className="rounded-xl border border-slate-100 bg-slate-50/70 p-3">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${pillTone}`}>
+                                {MASTERY_STATUS_LABELS[status]}
+                              </span>
+                              <span className="text-xs font-semibold text-slate-600">{items.length} chapter{items.length === 1 ? '' : 's'}</span>
+                            </div>
+                            <ul className="mt-2 grid gap-1.5 text-xs text-slate-800">
+                              {items.map((item) => (
+                                <li key={item.id} className="flex items-center justify-between gap-2">
+                                  <span className="truncate font-medium">{item.subject} · {item.chapter}</span>
+                                  <span className="shrink-0 font-bold text-indigo-950">{item.masteryScore}%</span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                <div className="grid content-start gap-4">
+                  <div>
+                    <h3 className="text-sm font-bold text-ink">Due spaced-repetition reviews ({learningMemory.dueReviewCount})</h3>
+                    {learningMemory.dueReviews.length === 0 ? (
+                      <EmptyState
+                        icon={Clock3}
+                        title="No reviews due right now"
+                        description="Chapters you practice will automatically be scheduled here at 1d, 3d, 7d, 14d, and 30d intervals."
+                        className="mt-3 rounded-2xl border border-dashed border-cyan-200 bg-cyan-50/40 px-4"
+                      />
+                    ) : (
+                      <ul className="mt-3 grid gap-2">
+                        {learningMemory.dueReviews.map((review) => (
+                          <li key={review.id} className="flex items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/60 px-3 py-2.5 text-xs">
+                            <div className="min-w-0">
+                              <p className="truncate font-bold text-ink">{review.subject} · {review.chapter}</p>
+                              <p className="mt-0.5 text-slate-600">
+                                {review.concept ? `${review.concept} · ` : ''}Interval {review.intervalDays}d · Reps {review.repetitions}
+                              </p>
+                            </div>
+                            <Link href="/ai-teacher" className="shrink-0 rounded-full bg-white px-3 py-1 font-semibold text-amber-900 shadow-sm hover:bg-amber-100">
+                              Practice
+                            </Link>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+
+                  {learningMemory.recurringMisconceptions.length > 0 ? (
+                    <div className="rounded-xl border border-rose-200 bg-rose-50/60 p-3.5">
+                      <h3 className="text-xs font-bold uppercase tracking-[0.12em] text-rose-800">Recurring misconceptions to clear</h3>
+                      <ul className="mt-2 grid gap-1.5 text-xs text-rose-950">
+                        {learningMemory.recurringMisconceptions.slice(0, 4).map((item) => (
+                          <li key={item.id}>
+                            <strong>{item.subject} · {item.chapter} — {item.concept}</strong> ({item.occurrences}x): {item.description}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+            </section>
+          </Reveal>
         </div>
       </main>
     </PageTransition>

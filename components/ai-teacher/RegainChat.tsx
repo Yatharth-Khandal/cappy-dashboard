@@ -3,13 +3,19 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { ArrowUp, BookOpen, Check, CircleHelp, FileText, Layers, Lightbulb, Lock, RotateCcw, Sparkles, WandSparkles } from 'lucide-react';
+import { ArrowUp, BookOpen, Check, CircleHelp, Clock3, FileText, Layers, Lightbulb, Lock, RotateCcw, Sparkles, WandSparkles } from 'lucide-react';
 import { AcademicArtifactCard } from '@/components/ai-teacher/AcademicArtifactCard';
 import { CappyMascot } from '@/components/cappy/CappyMascot';
 import { Card } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ProgressRing } from '@/components/ui/ProgressRing';
 import type { AcademicArtifactPayload, CompactArtifactMeta } from '@/lib/academic-engine/types';
+import {
+  MASTERY_STATUS_LABELS,
+  type ActiveChapterMemory,
+  type MasteryStatus,
+  type ReviewScheduleItem,
+} from '@/lib/learning-memory-types';
 import type {
   RegainAction,
   RegainChatMessage,
@@ -20,9 +26,19 @@ import type {
   RegainSnapshotSummary,
 } from '@/lib/regain-types';
 
+const MASTERY_PILL_STYLES: Record<MasteryStatus, string> = {
+  NOT_STARTED: 'border-slate-200 bg-slate-50 text-slate-700',
+  LEARNING: 'border-amber-200 bg-amber-50 text-amber-900',
+  DEVELOPING: 'border-cyan-200 bg-cyan-50 text-cyan-900',
+  PROFICIENT: 'border-emerald-200 bg-emerald-50 text-emerald-900',
+  NEEDS_REVISION: 'border-rose-200 bg-rose-50 text-rose-900',
+};
+
 interface RegainChatProps {
   initialMessages: RegainChatMessage[];
   initialSession: RegainLearningSessionSummary | null;
+  initialChapterMemory?: ActiveChapterMemory;
+  initialDueReviews?: ReviewScheduleItem[];
   snapshotSummary: RegainSnapshotSummary;
   classLevel: number;
   board: string;
@@ -43,6 +59,8 @@ interface TurnResponse {
   artifactSummary?: CompactArtifactMeta;
   artifact?: AcademicArtifactPayload;
   gradeLockedRefusal?: boolean;
+  chapterMemory?: ActiveChapterMemory;
+  dueReviews?: ReviewScheduleItem[];
   snapshotSummary: RegainSnapshotSummary;
   error?: string;
 }
@@ -79,12 +97,25 @@ function formatTime(value: string): string {
 export function RegainChat({
   initialMessages,
   initialSession,
+  initialChapterMemory,
+  initialDueReviews = [],
   snapshotSummary: initialSnapshot,
   classLevel,
   board,
 }: RegainChatProps) {
   const [messages, setMessages] = useState(initialMessages);
   const [liveArtifactMessageIds, setLiveArtifactMessageIds] = useState<Record<string, boolean>>({});
+  const [chapterMemory, setChapterMemory] = useState<ActiveChapterMemory>(
+    initialChapterMemory ?? {
+      status: 'NOT_STARTED',
+      masteryScore: 0,
+      attemptsCount: 0,
+      correctCount: 0,
+      dueReviewCount: initialDueReviews.length,
+      misconceptions: [],
+    },
+  );
+  const [dueReviews, setDueReviews] = useState<ReviewScheduleItem[]>(initialDueReviews);
   const [mounted, setMounted] = useState(false);
   const [mode, setMode] = useState<RegainMode>(initialSession?.mode ?? 'step_by_step');
   const [subject, setSubject] = useState(initialSession?.subject ?? 'Math');
@@ -202,6 +233,8 @@ export function RegainChat({
       setCurrentStep(result.currentStep);
       setSnapshot(result.snapshotSummary);
       setSourceMode(result.sourceMode);
+      if (result.chapterMemory) setChapterMemory(result.chapterMemory);
+      if (result.dueReviews) setDueReviews(result.dueReviews);
     } catch (requestError) {
       setMessages((current) => current.filter((item) => item.id !== optimisticId));
       setInput(message);
@@ -240,6 +273,15 @@ export function RegainChat({
                 <Lock className="h-3.5 w-3.5 text-indigo-600" aria-hidden="true" />
                 Grade lock: Class {classLevel} · {board} only
               </span>
+              <span className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1.5 text-xs font-bold ${MASTERY_PILL_STYLES[chapterMemory.status]}`}>
+                {MASTERY_STATUS_LABELS[chapterMemory.status]}
+              </span>
+              {dueReviews.length > 0 ? (
+                <span className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-bold text-rose-800">
+                  <Clock3 className="h-3.5 w-3.5" aria-hidden="true" />
+                  {dueReviews.length} review{dueReviews.length === 1 ? '' : 's'} due
+                </span>
+              ) : null}
               <div className="flex items-center gap-2 rounded-full border border-indigo-100 bg-white/90 px-3 py-1.5 text-xs font-semibold text-indigo-900">
                 <span className="h-2 w-2 rounded-full bg-emerald-500" /> {initialSession?.status === 'completed' ? 'Ready for revision' : 'Learning session'}
               </div>
@@ -370,10 +412,56 @@ export function RegainChat({
           <ProgressRing value={mastery} size={82} strokeWidth={7} label="Learning mastery" gradient="regain-mastery" />
           <div>
             <p className="text-xs font-bold uppercase tracking-[0.15em] text-indigo-700">Mastery</p>
-            <p className="mt-1 font-serif text-xl font-medium text-ink">Building steadily</p>
+            <p className="mt-1 font-serif text-xl font-medium text-ink">{MASTERY_STATUS_LABELS[chapterMemory.status]}</p>
             <p className="mt-1 text-xs text-stone">Step {currentStep + 1} · Class {snapshot.className}</p>
           </div>
         </Card>
+        {dueReviews.length > 0 ? (
+          <Card className="border-amber-200 bg-gradient-to-br from-amber-50/80 to-white p-5">
+            <div className="flex items-center justify-between gap-2">
+              <p className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-[0.14em] text-amber-800">
+                <Clock3 className="h-3.5 w-3.5" aria-hidden="true" /> Today&apos;s recommended review
+              </p>
+              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                {dueReviews.length} due
+              </span>
+            </div>
+            <div className="mt-3 grid gap-2">
+              {dueReviews.slice(0, 3).map((review) => (
+                <button
+                  key={review.id}
+                  type="button"
+                  disabled={isSending}
+                  onClick={() =>
+                    void sendMessage(
+                      `Quiz me to review ${review.chapter}${review.concept ? ` (${review.concept})` : ''}.`,
+                      'normal',
+                      { mode: 'quick_quiz', subject: review.subject, chapter: review.chapter },
+                    )
+                  }
+                  className="rounded-xl border border-amber-200/80 bg-white px-3 py-2.5 text-left transition hover:border-amber-400 hover:bg-amber-50 disabled:opacity-50"
+                >
+                  <p className="text-xs font-bold text-ink">{review.subject} · {review.chapter}</p>
+                  <p className="mt-0.5 text-[11px] text-stone">
+                    {review.concept ? `${review.concept} · ` : ''}Interval {review.intervalDays}d
+                  </p>
+                </button>
+              ))}
+            </div>
+          </Card>
+        ) : null}
+        {chapterMemory.misconceptions.length > 0 ? (
+          <Card className="border-rose-200 bg-rose-50/60 p-4">
+            <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-rose-800">Watch out for</p>
+            <ul className="mt-2 grid gap-1.5 text-xs text-rose-950">
+              {chapterMemory.misconceptions.map((item) => (
+                <li key={item.id} className="leading-snug">
+                  <strong>{item.concept}:</strong> {item.description}
+                </li>
+              ))}
+            </ul>
+          </Card>
+        ) : null}
         <Card className="border-hairline p-5">
           <h3 className="font-serif text-lg font-medium text-ink">Your learning context</h3>
           <dl className="mt-4 grid gap-3 text-sm">

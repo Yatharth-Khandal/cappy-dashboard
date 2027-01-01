@@ -10,6 +10,7 @@ import { Reveal } from '@/components/ui/motion/Reveal';
 import { getCurrentStudentId, parseStudentClassLevel } from '@/lib/auth';
 import { getRegainConversation, getStudentAcademicSnapshot } from '@/lib/regain';
 import { hydrateArtifactsByIds } from '@/lib/academic-engine/generator';
+import { getActiveChapterMemory } from '@/lib/learning-memory';
 import { redirect } from 'next/navigation';
 
 export default async function AiTeacherPage() {
@@ -21,10 +22,15 @@ export default async function AiTeacherPage() {
     getRegainConversation(studentId),
   ]);
   const studentClassLevel = parseStudentClassLevel(snapshot.className);
+  const initialSubject = conversation.latestSession?.subject ?? 'Math';
+  const initialChapter = conversation.latestSession?.chapter ?? 'Quadratic Equations';
   const artifactIds = conversation.messages
     .map((message) => message.meta?.artifactId)
     .filter((id): id is string => typeof id === 'string' && id.length > 0);
-  const artifacts = await hydrateArtifactsByIds(studentId, artifactIds, studentClassLevel);
+  const [artifacts, initialChapterMemory] = await Promise.all([
+    hydrateArtifactsByIds(studentId, artifactIds, studentClassLevel),
+    getActiveChapterMemory(studentId, studentClassLevel, initialSubject, initialChapter),
+  ]);
   const initialMessages = conversation.messages.map((message) => {
     const artifactId = message.meta?.artifactId;
     const artifact = artifactId ? artifacts.get(artifactId) : undefined;
@@ -65,6 +71,8 @@ export default async function AiTeacherPage() {
           <RegainChat
             initialMessages={initialMessages}
             initialSession={conversation.latestSession}
+            initialChapterMemory={initialChapterMemory}
+            initialDueReviews={snapshot.dueReviews}
             classLevel={studentClassLevel}
             board={snapshot.board}
             snapshotSummary={{

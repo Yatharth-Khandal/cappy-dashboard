@@ -3,10 +3,11 @@ import { getCurrentStudentId, parseStudentClassLevel } from '@/lib/auth';
 import { getDb } from '@/lib/db';
 import { generateTeachingTurn, getRegainConversation, getStudentAcademicSnapshot, parseRegainLearningState } from '@/lib/regain';
 import { REGAIN_ACTIONS, REGAIN_MODES, type RegainMode, type RegainSource } from '@/lib/regain-types';
-import { checkPromptGradeMismatch, parseAcademicIntent } from '@/lib/academic-engine/intentParser';
+import { parseAcademicIntent, checkPromptGradeMismatch } from '@/lib/academic-engine/intentParser';
 import { generateAndPersistArtifact, hydrateArtifactsByIds, toCompactArtifactMeta } from '@/lib/academic-engine/generator';
 import { loadQuestionCatalog } from '@/lib/academic-engine/sourceSelector';
 import type { AcademicArtifactPayload } from '@/lib/academic-engine/types';
+import { getActiveChapterMemory, getDueReviews, recordLearningEvaluation } from '@/lib/learning-memory';
 
 export const dynamic = 'force-dynamic';
 
@@ -79,7 +80,10 @@ export async function GET(): Promise<Response> {
     const artifactIds = conversation.messages
       .map((message) => message.meta?.artifactId)
       .filter((id): id is string => typeof id === 'string' && id.length > 0);
-    const artifacts = await hydrateArtifactsByIds(studentId, artifactIds, studentClassLevel);
+    const [artifacts, dueReviews] = await Promise.all([
+      hydrateArtifactsByIds(studentId, artifactIds, studentClassLevel),
+      getDueReviews(studentId, studentClassLevel, 8),
+    ]);
     const messages = conversation.messages.map((message) => {
       const artifactId = message.meta?.artifactId;
       const artifact = artifactId ? artifacts.get(artifactId) : undefined;
@@ -92,7 +96,12 @@ export async function GET(): Promise<Response> {
         },
       };
     });
-    return Response.json({ messages, activeSession: conversation.session, latestSession: conversation.latestSession });
+    return Response.json({
+      messages,
+      activeSession: conversation.session,
+      latestSession: conversation.latestSession,
+      dueReviews,
+    });
   } catch {
     return Response.json({ error: 'Failed to load REGAIN conversation' }, { status: 500 });
   }
@@ -326,11 +335,43 @@ export async function POST(request: Request): Promise<Response> {
       history,
     });
     const mastery = Math.min(100, Math.max(0, learningSession.mastery + turn.masteryDelta));
+    let chapterMemory = null;
+    if (
+      chapter
+      && (turn.evaluation === 'correct' || turn.evaluation === 'partial' || turn.evaluation === 'incorrect')
+    ) {
+      const concept = turn.expectedConcepts[0] ?? learningSession.topic ?? chapter;
+      const description = turn.evaluation === 'correct'
+        ? null
+        : `Student answered ${turn.evaluation}ly on ${concept} while practicing ${chapter}.`;
+      const recorded = await recordLearningEvaluation({
+        studentId,
+        classLevel: studentClassLevel,
+        subject,
+        chapter,
+        concept,
+        description,
+        evaluation: turn.evaluation,
+        masteryDelta: turn.evaluation === 'incorrect' ? -8 : turn.masteryDelta,
+        source: 'ai-teacher',
+      });
+      chapterMemory = {
+        status: recorded.chapterMastery.status,
+        masteryScore: recorded.chapterMastery.masteryScore,
+        attemptsCount: recorded.chapterMastery.attemptsCount,
+        correctCount: recorded.chapterMastery.correctCount,
+      };
+    }
+
+    const activeChapterMemory = await getActiveChapterMemory(studentId, studentClassLevel, subject, chapter);
+    const dueReviews = await getDueReviews(studentId, studentClassLevel, 8);
+    const sessionMastery = chapterMemory ? chapterMemory.masteryScore : mastery;
+
     learningSession = await db.learningSession.update({
       where: { id: learningSession.id },
       data: {
         currentStep: turn.nextStep,
-        mastery,
+        mastery: sessionMastery,
         status: turn.status,
         stateJson: JSON.stringify(turn.state),
       },
@@ -357,7 +398,7 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({
       reply: turn.reply,
       mode,
-      mastery,
+      mastery: sessionMastery,
       currentStep: turn.nextStep,
       evaluation: turn.evaluation,
       masteryDelta: turn.masteryDelta,
@@ -365,6 +406,8 @@ export async function POST(request: Request): Promise<Response> {
       sourceType: turn.sourceType,
       sourceRef: turn.sourceRef,
       sourceMode: turn.sourceMode,
+      chapterMemory: activeChapterMemory,
+      dueReviews,
       snapshotSummary: buildSnapshotSummary(snapshot),
     });
   } catch {
